@@ -12,6 +12,10 @@ Entra a `https://tu-tienda/admin.html` (o `/almacen`) con el correo y la contras
   - **Brecha cambiaria (%):** por ejemplo `25`. Cada producto tiene **un solo precio, en divisas**. El precio en bolívares se calcula solo: `precio en divisas + 25 %`, multiplicado por la tasa BCV. Ejemplo: $100 → $125 → con tasa 45,50 = **Bs 5.687,50**.
   - Al cambiar la brecha o la tasa y tocar **Guardar ajustes**, se actualizan los precios en Bs de **toda la tienda** al instante.
   - «Vender también al mayor» está apagado: la tienda vende solo al detal.
+  - **Mostrar el precio de pago en Bs en dólares** (encendido): en la tienda los dos precios salen en dólares. El grande es el de **pago en bolívares** (divisas + brecha) y debajo, pequeño, el de **pago en divisas**. Ejemplo: $100 en divisas → sale **$125** grande y «Divisas $100» debajo. Al recibir el pedido ustedes pasan esos dólares a Bs con la tasa BCV del día. Si lo apagas, el precio de pago en Bs vuelve a salir en bolívares.
+- **Vendedores:** toca **+ Vendedor** y escribe el nombre y el WhatsApp de cada uno (Vendedor 1, Vendedor 2…). En el carrito el cliente elige **«¿Quién te atiende?»** y el pedido le llega directo al WhatsApp de ese vendedor (con su nombre en el pedido). Si elige «Cualquier asesor», llega al WhatsApp de la tienda.
+  - Cada vendedor puede compartir su propio enlace: la dirección de la tienda con `?v=1`, `?v=2`, `?v=3` al final (ej. `arkeohome.com/?v=2`) y ya queda elegido.
+- **Llevar la existencia por cantidad (stock):** apagado. Así no hace falta cargar cantidades: todo se puede pedir y ustedes deciden qué se muestra con el interruptor **En la tienda** de cada producto. Si algún día quieren llevar el inventario, lo encienden.
 - **Métodos de pago:** activa los que quieras mostrar (por ahora Zelle, Binance y Banesco Panamá). En «Datos» puedes escribir el correo de Zelle, el ID de Binance, etc. Aparecen en el carrito y en la página de pagos. Puedes agregar más con «+ Método» (por ejemplo, Pago móvil en bolívares).
 - Aviso «¡Pocas unidades!», texto para productos por encargo, agencias de envío y retiro.
 - **Fotos (Cloudflare):** pega la **dirección del Worker** (Paso 3.5) y toca **Probar conexión** → debe decir *Conectado*.
@@ -25,14 +29,22 @@ Si la tasa está vacía, el almacén muestra un **aviso rojo**: sin tasa los cli
 **Nuevo producto** → completa:
 - **Datos:** nombre (obligatorio), código, marca, categoría (elige una o escribe una nueva), material, medidas y descripción.
 - **Precio:** escribe solo el **precio en divisas**. Debajo verás cuánto queda en bolívares. *Precio anterior* muestra la oferta tachada con el %.
-- **Estado:** Visible en la tienda · Por encargo (se puede pedir aunque no haya stock) · Destacado (sale primero) · Nuevo.
+- **Estado:** Visible en la tienda · Por encargo · Destacado (sale primero) · Nuevo.
 - **Colores y stock:** toca **+ Color**, elige el **tono**, escribe el **nombre** y el **stock** de ese color. El total se calcula solo. Si no tiene colores, escribe el stock total.
 - **Fotos de ambiente:** si la foto muestra el mueble en un espacio (sala, cocina, showroom), marca **Ambiente** debajo de la foto: llena toda la tarjeta. Los productos **Destacados** con foto de ambiente salen en el **carrusel grande de la portada**. Al abrir el producto se muestra primero la foto con fondo blanco.
 - **Fotos y videos:** toca el recuadro o arrastra los archivos. Las fotos **se aligeran solas** (máx. 1600 px, WebP de buena calidad) antes de subir. En cada foto elige **de qué color es**: en la tienda, al tocar un color, se muestran sus fotos. La primera foto es la principal (muévela con las flechas).
 - **Datos internos** (solo tú los ves): proveedor, costo, notas, posición.
 - **Guardar.**
 
-En la lista: 👁 ocultar/mostrar en la tienda · ⧉ duplicar · ✎ editar · 🗑 borrar (también borra sus fotos de Cloudflare). Las flechas ▲▼ cambian el orden en el catálogo.
+**Mostrar u ocultar de la tienda:** en la lista, cada producto tiene el interruptor **En la tienda** (Visible / Oculto). Al ocultarlo desaparece de la página al instante, sin borrarse; cuando lo vuelvan a ofrecer, lo tocan otra vez y aparece. Para varios a la vez: marca las casillas (o la de arriba para todos los que estás viendo) y toca **Ocultar de la tienda** o **Mostrar en la tienda**. El filtro «Ocultos» te muestra solo los ocultos.
+
+**Cargar catálogo:** cuando en la página viene un catálogo listo para cargar, en Productos aparece el botón **Cargar catálogo** (solo mientras haya algo pendiente):
+- Escribe la **ganancia (%)** sobre el precio al mayor del proveedor. Debajo ves un ejemplo con el precio final.
+- Si quieres, marca **Cargar los nuevos ocultos** y luego muestras solo los que sí ofrecen.
+- **Cambiar las fotos de los productos que ya tienes:** les pone las fotos nuevas (fondo blanco, todas del mismo tamaño); el precio y los datos no se tocan.
+- El precio al mayor queda guardado como **costo** (privado) con el proveedor. Los agotados entran ocultos. No se borra nada; si se corta, vuelve a tocar el botón y sigue donde quedó. Al terminar, el botón desaparece.
+
+En la lista: ⧉ duplicar · ✎ editar · 🗑 borrar (también borra sus fotos de Cloudflare). Las flechas ▲▼ cambian el orden en el catálogo.
 
 **Avisos automáticos en la tienda:** *Agotado* (stock 0), *¡Pocas unidades!* (según Ajustes), *Por encargo*, *-X%* (oferta) y *Nuevo*.
 

@@ -602,6 +602,156 @@
     $("#p-estado").addEventListener("change", (e) => { E.filtro.estado = e.target.value; pintarListaProductos(); });
     $("#p-nuevo").addEventListener("click", () => editarProducto(null));
     $("#p-excel").addEventListener("click", (e) => descargarExcel(e.currentTarget));
+    revisarCarga();
+  }
+
+  // ===================================================================
+  // CARGAR CATÁLOGO (solo aparece mientras exista importar/lista.json con algo pendiente)
+  // No borra nada: salta lo que ya existe y a los productos que ya tienes solo les cambia las fotos.
+  // ===================================================================
+  const ICONO_CAT = { "Sillas presidenciales": "presidencial", "Sillas gamer": "presidencial", "Sillas ejecutivas": "silla-oficina", "Sillas de visitante": "visitante", "Sillas de cajero": "taburete",
+    "Tándem": "sofa", "Escritorios": "escritorio", "Bibliotecas y gabinetes": "almacenaje", "Archivadores": "almacenaje", "Mesas de reunión": "mesa", "Lockers": "almacenaje", "Recepción": "escritorio",
+    "Sillas operativas": "silla-oficina", "Spa y salón": "butaca", "Vanity": "tocador", "Closets y hogar": "hogar", "Espejos": "espejo", "Poltronas y sofás": "sofa", "Sillas de barbería": "butaca",
+    "Sillas de barra": "taburete", "Taburetes": "taburete", "Mesas de comedor": "comedor", "Mesas de centro": "mesa", "Mesas de barra": "mesa", "Sillas de comedor": "comedor",
+    "Accesorios de oficina": "todo", "Mobiliario médico": "cama", "Repuestos": "todo", "Colchones": "cama", "Persianas": "hogar", "Mesas de noche": "mesa", "Lámparas": "lampara",
+    "Decoración": "decoracion", "Alfombras": "decoracion", "Exteriores": "exterior", "Infantil": "silla", "Revestimientos": "hogar" };
+  let CARGA = null;
+  async function leerCarga() {
+    if (CARGA) return CARGA;
+    try {
+      const r = await fetch("importar/lista.json", { cache: "no-store" });
+      if (!r.ok) return null;
+      const j = await r.json();
+      if (!j || (!Array.isArray(j.nuevos) && !Array.isArray(j.actualizar))) return null;
+      CARGA = { nuevos: j.nuevos || [], actualizar: j.actualizar || [], nombre: j.nombre || "catálogo" };
+      return CARGA;
+    } catch (e) { return null; }
+  }
+  function pendientesCarga(c) {
+    const yaNombre = new Set(E.productos.map((p) => T.normalizar(p.nombre)));
+    const yaCodigo = new Set(E.productos.map((p) => String(p.codigo || "").toUpperCase()).filter(Boolean));
+    const hechos = new Set((E.cfg.catalogoCargado || []).map(String));
+    const nuevos = c.nuevos.filter((p) => !yaNombre.has(T.normalizar(p.nombre)) && !yaCodigo.has(String(p.codigo).toUpperCase()));
+    const porCodigo = new Map(E.productos.map((p) => [String(p.codigo || "").toUpperCase(), p]));
+    const actualizar = c.actualizar.map((a) => ({ a, p: porCodigo.get(String(a.codigo).toUpperCase()) })).filter((x) => x.p && !hechos.has(String(x.a.codigo).toUpperCase()));
+    return { nuevos, actualizar };
+  }
+  async function revisarCarga() {
+    const c = await leerCarga();
+    if (!c || !$("#p-excel")) return;
+    const pend = pendientesCarga(c);
+    if (!pend.nuevos.length && !pend.actualizar.length) return;
+    if ($("#p-cargar")) return;
+    const b = document.createElement("button");
+    b.className = "boton claro pequeno"; b.id = "p-cargar"; b.innerHTML = icono("subir") + "Cargar catálogo";
+    $("#p-excel").before(b);
+    b.onclick = () => cargarCatalogo(c);
+  }
+  async function cargarCatalogo(c) {
+    const pend = pendientesCarga(c);
+    const ej = pend.nuevos.find((p) => p.mayor) || c.nuevos.find((p) => p.mayor) || { nombre: "", mayor: 100 };
+    const nCats = new Set(pend.nuevos.map((p) => p.categoria)).size;
+    const nFotos = pend.nuevos.concat(pend.actualizar.map((x) => x.a)).reduce((t, p) => t + (p.fotos || []).length, 0);
+    abrirModal("Cargar " + c.nombre,
+      '<form id="f-carga" class="seccion-form">' +
+      '<p class="ayuda" style="margin-top:0">' +
+        (pend.nuevos.length ? "<b>" + pend.nuevos.length + " productos nuevos</b> en " + nCats + " categorías. " : "") +
+        (pend.actualizar.length ? "<b>" + pend.actualizar.length + "</b> " + (pend.actualizar.length === 1 ? "producto que ya tienes recibe" : "productos que ya tienes reciben") + " fotos nuevas (fondo blanco, más grandes y nítidas). " : "") +
+        nFotos + " fotos en total. No se borra nada.</p>" +
+      (pend.nuevos.length ?
+        campo("Ganancia sobre el precio al mayor (%)", "ganancia", "60", { attrs: ' inputmode="decimal"', ayuda: '<span id="carga-ej"></span>' }) +
+        '<label class="opcion-radio"><input type="checkbox" name="ocultos"><span>Cargar los nuevos <b>ocultos</b> de la tienda (luego muestras los que sí ofrecen con el interruptor «En la tienda»)</span></label>' : "") +
+      (pend.actualizar.length ? '<label class="opcion-radio"><input type="checkbox" name="fotos" checked><span>Cambiar las fotos de ' + (pend.actualizar.length === 1 ? "el producto que ya tienes" : "los " + pend.actualizar.length + " productos que ya tienes") + " (sus precios y datos no se tocan)</span></label>" : "") +
+      '<p class="ayuda">El precio al mayor del proveedor se guarda como <b>costo</b> (privado, solo lo ves tú). Los agotados entran ocultos. Puedes cerrar y volver a tocar «Cargar catálogo» para seguir donde quedó.</p>' +
+      '<div class="progreso-imp oculto" id="carga-progreso"><div><i id="carga-barra"></i></div><p id="carga-texto"></p></div>' +
+      "</form>",
+      '<button class="boton" id="carga-ir">Cargar</button>');
+    const gan = () => Math.max(0, Number(String(($("#f-carga [name=ganancia]") || {}).value || "0").replace(",", ".")) || 0);
+    const venta = (m) => Math.round(m * (1 + gan() / 100));
+    const pintarEj = () => { const e = $("#carga-ej"); if (e) e.innerHTML = esc(ej.nombre) + ": al mayor " + T.dinero(ej.mayor) + " → se vende en <b>" + T.dinero(venta(ej.mayor)) + "</b> (pago en divisas)."; };
+    pintarEj();
+    const g = $("#f-carga [name=ganancia]"); if (g) g.oninput = pintarEj;
+    $("#carga-ir").onclick = async (ev) => {
+      const ocultos = !!($("#f-carga [name=ocultos]") || {}).checked;
+      const conFotos = !!($("#f-carga [name=fotos]") || {}).checked;
+      const listo = ocupado(ev.currentTarget, "Cargando…");
+      $("#carga-progreso").classList.remove("oculto");
+      $("#modal-cerrar").disabled = true;
+      const total = pend.nuevos.length + (conFotos ? pend.actualizar.length : 0);
+      let paso = 0, hechos = 0, cambiados = 0, errores = 0;
+      const avance = (t) => { paso++; $("#carga-texto").textContent = paso + " de " + total + " · " + t; $("#carga-barra").style.width = Math.round((paso / Math.max(1, total)) * 100) + "%"; };
+      const subirFoto = async (arch, nombre) => {
+        const ruta = "importar/" + arch;
+        if (F.url()) {
+          const blob = await (await fetch(ruta)).blob();
+          return await F.subir(blob, "productos", nombre);
+        }
+        return T.demo ? ruta : new URL(ruta, location.href).href;
+      };
+      const subirTodas = async (p) => {
+        const out = [];
+        for (const f of p.fotos || []) out.push({ url: await subirFoto(f.archivo, T.slug(p.nombre) + (f.color ? "-" + T.slug(f.color) : "")), color: f.color || "", tipo: "foto" });
+        return out;
+      };
+      try {
+        // proveedor
+        let prov = (E.proveedores || []).find((x) => T.normalizar(x.nombre) === "biloffice");
+        if (pend.nuevos.length && !prov) { try { prov = await D.guardarProveedor({ nombre: "Biloffice" }); E.proveedores = await D.proveedores(); prov = E.proveedores.find((x) => T.normalizar(x.nombre) === "biloffice") || prov; } catch (e) { console.warn(e); } }
+        // categorías nuevas (las que ya tienes no se tocan)
+        const cfg0 = Object.assign({}, await D.config());
+        const actuales = (cfg0.categorias || []).map((x) => (typeof x === "string" ? { nombre: x, icono: "" } : x));
+        const nombres = new Set(actuales.map((x) => x.nombre));
+        let catNuevas = 0;
+        [...new Set(pend.nuevos.map((p) => p.categoria))].forEach((x) => { if (!nombres.has(x)) { actuales.push({ nombre: x, icono: ICONO_CAT[x] || "" }); catNuevas++; } });
+        if (catNuevas) { cfg0.categorias = actuales; await D.guardarConfig(cfg0); E.cfg = T.unirAjustes(cfg0); }
+        // 1) nuevos
+        const base = E.productos.reduce((m, p) => Math.max(m, Number(p.orden) || 0), 0) + 1;
+        for (let i = 0; i < pend.nuevos.length; i++) {
+          const p = pend.nuevos[i];
+          avance(p.nombre);
+          try {
+            const fotos = await subirTodas(p);
+            const precio = p.mayor ? venta(Number(p.mayor)) : null;
+            const fila = {
+              nombre: p.nombre, codigo: p.codigo, marca: "", categoria: p.categoria, colores: (p.colores || []).map((x) => ({ nombre: x.nombre, hex: x.hex })), descripcion: p.descripcion || "",
+              divisa_detal: precio, divisa_mayor: null, bcv_detal: null, bcv_mayor: null, precio_antes: null,
+              disponible: !ocultos && !p.agotado && precio != null, encargo: false, destacado: false, nuevo: false,
+              fotos, colecciones: [], orden: base + i, stock: 0, stock_color: {},
+            };
+            const g = await D.guardarProducto(fila);
+            E.productos.push(g); hechos++;
+            if (p.mayor || p.ref) { try { await D.guardarPrivado({ producto_id: g.id, proveedor_id: prov ? prov.id : null, costo: p.mayor ? Number(p.mayor) : null, notas: p.ref ? "Ref. proveedor: " + p.ref : null }); } catch (e) { console.warn(e); } }
+          } catch (e) { errores++; console.error("No se cargó", p.nombre, e); }
+        }
+        // 2) fotos nuevas para los que ya están
+        if (conFotos) {
+          const listos = new Set((E.cfg.catalogoCargado || []).map(String));
+          const guardarAvance = async () => { const cfg = Object.assign({}, await D.config(), { catalogoCargado: [...listos] }); await D.guardarConfig(cfg); E.cfg = T.unirAjustes(cfg); };
+          for (let i = 0; i < pend.actualizar.length; i++) {
+            const { a, p } = pend.actualizar[i];
+            avance(p.nombre);
+            try {
+              const nuevas = await subirTodas(a);
+              if (!nuevas.length) continue;
+              const conservar = (p.fotos || []).filter((f) => f && typeof f === "object" && (f.tipo && f.tipo !== "foto" || f.ambiente));
+              const cambio = { id: p.id, fotos: nuevas.concat(conservar) };
+              if ((a.colores || []).length) cambio.colores = a.colores.map((x) => ({ nombre: x.nombre, hex: x.hex }));
+              Object.assign(p, await D.guardarProducto(cambio));
+              listos.add(String(a.codigo).toUpperCase()); cambiados++;
+              if (cambiados % 20 === 0) await guardarAvance();
+            } catch (e) { errores++; console.error("No se cambiaron las fotos de", p.nombre, e); }
+          }
+          await guardarAvance();
+        }
+        $("#carga-barra").style.width = "100%";
+        $("#carga-texto").textContent = "Listo: " + hechos + " productos nuevos" + (cambiados ? " · " + cambiados + " con fotos nuevas" : "") + (errores ? " · " + errores + " con error (vuelve a tocar «Cargar catálogo» para reintentarlos)" : "") + ".";
+        T.tostada("Catálogo cargado");
+        pintarListaProductos();
+        $("#carga-ir").disabled = false; $("#carga-ir").textContent = "Cerrar"; $("#carga-ir").onclick = () => cerrarModal(true);
+        if (!errores) { const b = $("#p-cargar"); if (b) b.remove(); }
+      } catch (e) { falla(e); listo(); }
+      $("#modal-cerrar").disabled = false;
+    };
   }
 
   function productosFiltrados() {
