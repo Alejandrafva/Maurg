@@ -263,8 +263,8 @@
   }
 
   /** Aligera la foto: máx. 1600 px, WebP (o JPEG si el navegador no sabe WebP) */
-  async function aligerar(file, max) {
-    max = max || 900;
+  async function aligerar(file, max, calidad) {
+    max = max || 900; calidad = calidad || 0.9;
     if (!/^image\/(jpeg|png|webp|heic|heif|bmp|avif)/i.test(file.type) && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name || "")) return file;
     let fuente;
     try {
@@ -292,10 +292,10 @@
     g.imageSmoothingQuality = "high";
     g.drawImage(src, 0, 0, c.width, c.height);
     const aBlob = (tipo, q) => new Promise((ok) => c.toBlob(ok, tipo, q));
-    let b = await aBlob("image/webp", 0.9);
+    let b = await aBlob("image/webp", calidad);
     if (!b || b.type !== "image/webp") {
       g.globalCompositeOperation = "destination-over"; g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
-      b = await aBlob("image/jpeg", 0.9);
+      b = await aBlob("image/jpeg", calidad);
     }
     return b.size < file.size || r < 1 ? b : file;
   }
@@ -1610,8 +1610,10 @@
       const caja = inp.closest(".bloque-img");
       $(".progreso", caja).textContent = "Subiendo…";
       try {
-        const blob = await aligerar(inp.files[0], 1600);
-        const url = await F.subir(blob, clave === "portada-img" || clave === "banda-img" || clave.startsWith("heroe-img-") || clave.startsWith("pagfoto-") || clave.startsWith("gal-img-") ? "portada" : clave.startsWith("res") ? "resenas" : "colecciones", clave);
+        const grande = clave === "portada-img" || clave === "banda-img" || clave.startsWith("heroe-img-") || clave.startsWith("pagfoto-") || clave.startsWith("gal-img-");
+        // portada y fotos grandes: hasta 2800 px y 94% de calidad, para que se vean nítidas en pantallas grandes y celulares
+        const blob = grande ? await aligerar(inp.files[0], 2800, 0.94) : await aligerar(inp.files[0], 1600);
+        const url = await F.subir(blob, grande ? "portada" : clave.startsWith("res") ? "resenas" : "colecciones", clave);
         ponerImagen(clave, url);
       } catch (ex) { falla(ex); $(".progreso", caja).textContent = ""; }
       inp.value = "";
