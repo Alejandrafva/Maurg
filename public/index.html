@@ -406,7 +406,7 @@ async function sendTest() {
   } catch (e) { typing.textContent = "⚠️ " + e.message; }
 }
 $("#testSend").onclick = sendTest;
-$("#testText").onkeydown = (e) => e.key === "Enter" && sendTest();
+$("#testText").onkeydown = (e) => { if (e.key === "Enter") sendTest(); };
 $("#testReset").onclick = async () => { await api("/chat/test/reset", { method: "POST" }); $("#testChat").innerHTML = ""; };
 
 // ---------- Conversaciones (estilo WhatsApp Web) ----------
@@ -469,7 +469,7 @@ async function openConv(key, { refresh = false } = {}) {
     $("#convView").innerHTML = `<div class="wa-bar" id="cHead"></div><div id="cAlert"></div><div class="wa-msgs" id="cChat"></div>
       <div class="wa-compose"><input id="cText" placeholder="Escribe un mensaje (lo envías tú, no la IA)"><button class="btn" id="cSend" style="flex:0 0 auto">Enviar</button></div>`;
     const send = () => busy($("#cSend"), async () => { const text = $("#cText").value.trim(); if (!text) return; await api(`/conversations/${encodeURIComponent(key)}/send`, { method: "POST", body: { text } }); $("#cText").value = ""; openConv(key, { refresh: true }); loadConvs(); });
-    $("#cSend").onclick = send; $("#cText").onkeydown = (e) => e.key === "Enter" && send();
+    $("#cSend").onclick = send; $("#cText").onkeydown = (e) => { if (e.key === "Enter") send(); };
   }
   $("#cHead").innerHTML = `<button class="btn ghost back" id="cBack" style="flex:0 0 auto">←</button>${avatar(c)}
     <div class="title">${esc(title(c))}<small>${[phone(c), ICON[c.channel] || c.channel].filter(Boolean).join(" · ")}</small></div>
@@ -515,7 +515,7 @@ async function sendAssistant() {
   catch (e) { typing.textContent = "⚠️ " + e.message; }
 }
 $("#asSend").onclick = sendAssistant;
-$("#asText").onkeydown = (e) => e.key === "Enter" && sendAssistant();
+$("#asText").onkeydown = (e) => { if (e.key === "Enter") sendAssistant(); };
 $("#asReset").onclick = async () => { if (!confirm("¿Borrar el historial del asistente?")) return; await api("/asistente/reset", { method: "POST" }); loadAssistant(); };
 
 // ---------- WhatsApp con QR ----------
