@@ -715,7 +715,7 @@
             const fila = {
               nombre: p.nombre, codigo: p.codigo, marca: "", categoria: p.categoria, colores: (p.colores || []).map((x) => ({ nombre: x.nombre, hex: x.hex })), descripcion: p.descripcion || "",
               divisa_detal: precio, divisa_mayor: null, bcv_detal: null, bcv_mayor: null, precio_antes: null,
-              disponible: !ocultos && !p.agotado && precio != null, encargo: false, destacado: false, nuevo: false,
+              disponible: !ocultos && !p.agotado && precio != null && (p.fotos || []).length > 0, encargo: false, destacado: false, nuevo: false,
               fotos, colecciones: [], orden: base + i, stock: 0, stock_color: {},
             };
             const g = await D.guardarProducto(fila);
