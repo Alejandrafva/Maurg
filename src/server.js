@@ -8,6 +8,10 @@ import * as files from "./files.js";
 import { handleMessage } from "./agent.js";
 import { parseInventory, fetchInventory, fetchStoreInfo } from "./importers.js";
 import * as meta from "./channels/meta.js";
+import * as waqr from "./channels/waqr.js";
+import { sendReply, channelStatus } from "./channels/index.js";
+import { TOOLS as OWNER_TOOLS, runOwnerTool, isOwnerTool } from "./owner-tools.js";
+import { handleOwnerMessage, assistantConversation, resetAssistant } from "./assistant.js";
 
 // En Render la dirección pública viene en RENDER_EXTERNAL_URL.
 process.env.PUBLIC_URL ||= process.env.RENDER_EXTERNAL_URL || "";
@@ -66,16 +70,72 @@ app.get("/webhook/meta", (req, res) => {
 });
 
 const seenMessageIds = new Set();
+// true si el mensaje ya se había recibido (Meta y WhatsApp a veces reenvían el mismo evento).
+function alreadySeen(id) {
+  if (!id) return false;
+  if (seenMessageIds.has(id)) return true;
+  seenMessageIds.add(id);
+  if (seenMessageIds.size > 5000) seenMessageIds.delete(seenMessageIds.values().next().value);
+  return false;
+}
+
 app.post("/webhook/meta", (req, res) => {
   if (!meta.verifySignature(req)) return res.sendStatus(401);
   res.sendStatus(200); // Meta exige responder rápido; procesamos después.
   for (const msg of meta.parseWebhook(req.body)) {
-    if (seenMessageIds.has(msg.messageId)) continue; // Meta a veces reenvía el mismo evento
-    seenMessageIds.add(msg.messageId);
-    if (seenMessageIds.size > 5000) seenMessageIds.delete(seenMessageIds.values().next().value);
+    if (alreadySeen(msg.messageId)) continue;
     enqueue(`${msg.channel}:${msg.userId}`, () => processIncoming(msg));
   }
 });
+
+// ---------- WhatsApp con QR ----------
+waqr.setHandlers({
+  onMessage(p, raw) {
+    if (waqr.wasSentByUs(p.messageId) || alreadySeen(p.messageId)) return;
+    // Chat "Mensajes para ti mismo": son órdenes del dueño para su asistente.
+    if (p.self) {
+      if (p.fromMe && p.text && !p.hasImage) enqueue("asistente", () => answerOwnerOnWhatsApp(p));
+      return;
+    }
+    // El dueño respondió a mano desde el celular: se guarda y la IA se pausa en ese chat.
+    if (p.fromMe) {
+      const conv = store.getConversation(waqr.CHANNEL, p.jid);
+      if (!store.hasMessage(conv, p.messageId)) store.appendMessage(conv, "owner", p.hasImage && !p.text ? "[foto]" : p.text, { id: p.messageId });
+      if (conv.botEnabled && store.getSettings().waPauseOnManual) store.updateConversation(conv.key, { botEnabled: false });
+      return;
+    }
+    enqueue(`${waqr.CHANNEL}:${p.jid}`, () =>
+      processIncoming({ channel: waqr.CHANNEL, userId: p.jid, name: p.name, messageId: p.messageId, text: p.text, raw, hasImage: p.hasImage }),
+    );
+  },
+  onHistory(items, names) {
+    const n = store.importHistory(waqr.CHANNEL, items, names);
+    if (n) console.log(`[whatsapp-qr] ${n} chats recientes importados (con la IA pausada)`);
+  },
+});
+
+async function answerOwnerOnWhatsApp(p) {
+  let reply;
+  try {
+    reply = await handleOwnerMessage(p.text);
+  } catch (e) {
+    console.error("[asistente]", e);
+    reply = `⚠️ No pude hacerlo: ${e.message}`;
+  }
+  await waqr.sendReply(p.jid, { type: "text", text: `🤖 ${reply}` }).catch((e) => console.error("[asistente] enviar:", e.message));
+}
+
+// Imágenes que mandó el cliente, según el canal.
+async function incomingImages(msg) {
+  if (msg.channel !== waqr.CHANNEL) return meta.fetchImages(msg);
+  if (!msg.hasImage) return [];
+  try {
+    return [await waqr.downloadImage(msg.raw)];
+  } catch (e) {
+    console.error("[whatsapp-qr] imagen:", e.message);
+    return [];
+  }
+}
 
 // Procesa los mensajes de un mismo cliente en orden, uno a la vez.
 const queues = new Map();
@@ -89,16 +149,18 @@ function enqueue(key, job) {
 async function processIncoming(msg) {
   const conv = store.getConversation(msg.channel, msg.userId);
   if (msg.name && !conv.name) conv.name = msg.name;
-  const images = await meta.fetchImages(msg);
+  const images = await incomingImages(msg);
   const savedImages = await Promise.all(images.map(saveCustomerImage));
-  store.appendMessage(conv, "customer", msg.text || (images.length ? "[foto]" : ""), { images: savedImages });
+  store.appendMessage(conv, "customer", msg.text || (images.length ? "[foto]" : ""), { images: savedImages, id: msg.messageId });
 
   if (!conv.botEnabled) return; // una persona está atendiendo esta conversación
+  if (msg.channel === waqr.CHANNEL && !store.getSettings().waAutoReply) return; // IA apagada en el WhatsApp con QR
+  if (msg.channel === waqr.CHANNEL) waqr.markRead(msg.raw);
 
   const { replies, handoff } = await respond(conv, { text: msg.text, images });
   for (const r of replies) {
     try {
-      await meta.sendReply(msg, r);
+      await sendReply(msg, r);
     } catch (e) {
       console.error(`[${msg.channel}] error al enviar:`, e.message);
     }
@@ -135,12 +197,12 @@ const api = express.Router();
 api.use(requireAdmin);
 
 api.get("/status", (_req, res) =>
-  res.json({ ai: Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN), channels: meta.channelStatus(), products: store.listProducts().length }),
+  res.json({ ai: Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN), channels: channelStatus(), products: store.listProducts().length }),
 );
 
 api.get("/settings", (_req, res) => res.json(store.getSettings()));
 api.put("/settings", (req, res) => {
-  const allowed = ["businessName", "contactEmail", "currency", "tone", "language", "knowledge", "faqs", "inventorySourceUrl", "inventorySyncMinutes"];
+  const allowed = ["businessName", "contactEmail", "currency", "tone", "language", "knowledge", "faqs", "inventorySourceUrl", "inventorySyncMinutes", "waAutoReply", "waPauseOnManual"];
   const patch = Object.fromEntries(Object.entries(req.body).filter(([k]) => allowed.includes(k)));
   if ("inventorySourceUrl" in patch && patch.inventorySourceUrl !== store.getSettings().inventorySourceUrl) patch.lastSourceHash = "";
   const s = store.updateSettings(patch);
@@ -148,7 +210,7 @@ api.put("/settings", (req, res) => {
   res.json(s);
 });
 
-api.get("/products", (_req, res) => res.json(store.listProducts()));
+api.get("/products", (req, res) => res.json(req.query.q ? store.searchProducts(String(req.query.q), 20) : store.listProducts()));
 api.post("/products", (req, res) => res.json(store.upsertProduct({ ...req.body, id: undefined })));
 api.put("/products/:id", (req, res) => {
   if (!store.getProduct(req.params.id)) return res.sendStatus(404);
@@ -321,9 +383,52 @@ api.post("/conversations/:key/send", async (req, res) => {
   const c = store.getConversationByKey(req.params.key);
   if (!c) return res.sendStatus(404);
   try {
-    if (c.channel !== "prueba") await meta.sendReply({ channel: c.channel, userId: c.userId }, { type: "text", text: req.body.text });
-    store.appendMessage(c, "owner", req.body.text);
+    const text = String(req.body.text ?? "").trim();
+    if (!text) return res.status(400).json({ error: "El mensaje está vacío" });
+    await sendReply(c, { type: "text", text });
+    store.appendMessage(c, "owner", text);
     res.json(c);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// WhatsApp con QR: estado, conectar (muestra el QR) y desconectar.
+api.get("/whatsapp-qr", (_req, res) => res.json(waqr.status()));
+api.post("/whatsapp-qr/connect", async (_req, res) => {
+  try {
+    res.json(await waqr.connect());
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+api.post("/whatsapp-qr/logout", async (_req, res) => {
+  await waqr.logout();
+  res.json(waqr.status());
+});
+
+// Asistente personal del dueño (el mismo que responde en "Mensajes para ti" de WhatsApp).
+api.get("/asistente", (_req, res) => res.json(assistantConversation().messages));
+api.post("/asistente", async (req, res) => {
+  const text = String(req.body.text ?? "").trim();
+  if (!text) return res.status(400).json({ error: "Escribe algo" });
+  // Va en la misma fila que las órdenes que llegan por WhatsApp, para no mezclar respuestas.
+  let out;
+  await enqueue("asistente", () => handleOwnerMessage(text).then((reply) => (out = { reply }), (e) => (out = { error: e.message })));
+  if (out?.error) return res.status(500).json({ error: out.error });
+  res.json(out);
+});
+api.post("/asistente/reset", (_req, res) => {
+  resetAssistant();
+  res.sendStatus(204);
+});
+
+// Herramientas del dueño para otros agentes (Claude por MCP, scripts): ver y mandar mensajes.
+api.get("/tools", (_req, res) => res.json(OWNER_TOOLS));
+api.post("/tools/:name", async (req, res) => {
+  if (!isOwnerTool(req.params.name)) return res.status(404).json({ error: "Herramienta desconocida" });
+  try {
+    res.json({ result: await runOwnerTool(req.params.name, req.body || {}) });
   } catch (e) {
     res.status(400).json({ error: e.message });
   }
@@ -380,10 +485,13 @@ if (store.getSettings().inventorySourceUrl) {
     .catch((e) => console.error("[sync inicial]", e.message));
 }
 
+// Si ya se había escaneado el QR antes, WhatsApp se reconecta solo.
+waqr.resume().catch((e) => console.error("[whatsapp-qr]", e.message));
+
 // Render/servidor apagándose: guardar lo pendiente antes de salir.
 for (const sig of ["SIGTERM", "SIGINT"]) {
   process.on(sig, async () => {
-    await store.flush();
+    await Promise.all([store.flush(), waqr.flushAuth()]);
     process.exit(0);
   });
 }
