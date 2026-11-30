@@ -82,6 +82,9 @@
     if (!Array.isArray(d.metodosPago) || !d.metodosPago.length) d.metodosPago = T.AJUSTES_BASE.metodosPago.map((m) => Object.assign({}, m));
     d.metodosPago = d.metodosPago.filter((m) => m && m.nombre).map((m) => ({ nombre: String(m.nombre), moneda: m.moneda === "bs" ? "bs" : "divisas", detalle: m.detalle || "", activo: m.activo !== false }));
     d.pocasUnidades = Math.max(0, parseInt(d.pocasUnidades, 10) || 0);
+    d.controlarStock = d.controlarStock === true;          // por defecto no se controla la existencia
+    d.bsEnDolares = d.bsEnDolares !== false;               // el precio de pago en Bs se muestra en $ (se cambia a tasa BCV al pagar)
+    d.vendedores = (Array.isArray(d.vendedores) ? d.vendedores : []).filter((v) => v && v.nombre && v.whatsapp).map((v) => ({ nombre: String(v.nombre).trim(), whatsapp: String(v.whatsapp).trim() }));
     d.workerUrl = String(d.workerUrl || C.WORKER_URL || "").trim().replace(/\/+$/, "");
     T.ajustes = d;
     return d;
@@ -245,8 +248,12 @@
   };
 
   /** Estado para avisos: ok | pocas | agotado | encargo */
+  // ¿Se lleva la existencia por cantidad? Si no, todo producto visible se puede pedir.
+  T.controlaStock = () => !!(T.ajustes && T.ajustes.controlarStock);
+  T.hay = (p, color) => (T.controlaStock() ? T.stockDe(p, color) : 999);
   T.estado = function (p, cfg, color) {
     if (p.encargo) return { tipo: "encargo", texto: "Por encargo" };
+    if (!T.controlaStock()) return { tipo: "ok", texto: "Disponible", stock: 999 };
     const s = T.stockDe(p, color);
     if (s <= 0) return { tipo: "agotado", texto: "Agotado" };
     if (cfg && cfg.pocasUnidades && s <= cfg.pocasUnidades) return { tipo: "pocas", texto: "¡Pocas unidades!", stock: s };

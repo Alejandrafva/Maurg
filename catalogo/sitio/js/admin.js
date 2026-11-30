@@ -262,7 +262,7 @@
     return new Promise((ok, mal) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = mal; fr.readAsDataURL(blob); });
   }
 
-  /** Aligera la foto: máx. 900 px, WebP (o JPEG si el navegador no sabe WebP) */
+  /** Aligera la foto: máx. 1600 px, WebP (o JPEG si el navegador no sabe WebP) */
   async function aligerar(file, max) {
     max = max || 900;
     if (!/^image\/(jpeg|png|webp|heic|heif|bmp|avif)/i.test(file.type) && !/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name || "")) return file;
@@ -279,16 +279,23 @@
     }
     const w = fuente.width, h = fuente.height;
     const r = Math.min(1, max / Math.max(w, h));
+    // se reduce por pasos (a la mitad cada vez) para que la foto quede nítida, sin «escalones»
+    let src = fuente, sw = w, sh = h;
+    while (sw * r < sw / 2) {
+      const t = document.createElement("canvas"); t.width = Math.round(sw / 2); t.height = Math.round(sh / 2);
+      const tg = t.getContext("2d"); tg.imageSmoothingQuality = "high"; tg.drawImage(src, 0, 0, t.width, t.height);
+      src = t; sw = t.width; sh = t.height;
+    }
     const c = document.createElement("canvas");
     c.width = Math.round(w * r); c.height = Math.round(h * r);
     const g = c.getContext("2d");
     g.imageSmoothingQuality = "high";
-    g.drawImage(fuente, 0, 0, c.width, c.height);
+    g.drawImage(src, 0, 0, c.width, c.height);
     const aBlob = (tipo, q) => new Promise((ok) => c.toBlob(ok, tipo, q));
-    let b = await aBlob("image/webp", 0.8);
+    let b = await aBlob("image/webp", 0.9);
     if (!b || b.type !== "image/webp") {
       g.globalCompositeOperation = "destination-over"; g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
-      b = await aBlob("image/jpeg", 0.82);
+      b = await aBlob("image/jpeg", 0.9);
     }
     return b.size < file.size || r < 1 ? b : file;
   }
@@ -568,12 +575,27 @@
       '<div class="barra-vista">' +
       '<label class="buscador"><span class="solo-lector">Buscar</span>' + icono("buscar") + '<input type="search" id="p-buscar" placeholder="Buscar nombre, código, marca…" value="' + esc(E.filtro.texto) + '"></label>' +
       '<select class="selector" id="p-cat"><option value="">Todas las categorías</option>' + cats.map((c) => '<option' + (c === E.filtro.categoria ? " selected" : "") + ">" + esc(c) + "</option>").join("") + "</select>" +
-      '<select class="selector" id="p-estado">' + [["", "Todos"], ["agotado", "Agotados"], ["pocas", "Pocas unidades"], ["encargo", "Por encargo"], ["oculto", "Ocultos"]].map(([v, t]) => '<option value="' + v + '"' + (v === E.filtro.estado ? " selected" : "") + ">" + t + "</option>").join("") + "</select>" +
+      '<select class="selector" id="p-estado">' + [["", "Todos"], ["visible", "Visibles en la tienda"], ["oculto", "Ocultos"]].concat(T.controlaStock() ? [["agotado", "Agotados"], ["pocas", "Pocas unidades"]] : []).concat([["encargo", "Por encargo"]]).map(([v, t]) => '<option value="' + v + '"' + (v === E.filtro.estado ? " selected" : "") + ">" + t + "</option>").join("") + "</select>" +
       '<span class="espacio"></span>' +
       '<button class="boton claro pequeno" id="p-excel">' + icono("descargar") + "Excel</button>" +
       '<button class="boton pequeno" id="p-nuevo">' + icono("mas") + "Nuevo producto</button></div>" +
+      '<div class="barra-lote oculto" id="p-lote"><span class="lote-n" id="p-n"></span><span class="espacio"></span>' +
+      '<button class="boton claro pequeno" id="p-mostrar">' + icono("ojo") + 'Mostrar en la tienda</button><button class="boton claro pequeno" id="p-ocultar">' + icono("ojo") + 'Ocultar de la tienda</button><button class="boton claro pequeno" id="p-limpiar">Quitar selección</button></div>' +
       '<div id="p-lista"></div>';
+    E.selProd = E.selProd || new Set();
     pintarListaProductos();
+    const enLoteVisible = async (visible, boton) => {
+      const lista = E.productos.filter((x) => E.selProd.has(String(x.id)) && (x.disponible !== false) !== visible);
+      if (!lista.length) { T.tostada(visible ? "Ya están visibles" : "Ya están ocultos"); return; }
+      const listo = ocupado(boton, "Guardando…");
+      let ok = 0;
+      for (const x of lista) { try { Object.assign(x, await D.guardarProducto({ id: x.id, disponible: visible })); ok++; } catch (ex) { console.error(ex); } }
+      listo(); E.selProd.clear(); pintarListaProductos();
+      T.tostada(ok + (visible ? " producto(s) visibles en la tienda" : " producto(s) ocultos de la tienda"));
+    };
+    $("#p-mostrar").onclick = (e) => enLoteVisible(true, e.currentTarget);
+    $("#p-ocultar").onclick = (e) => enLoteVisible(false, e.currentTarget);
+    $("#p-limpiar").onclick = () => { E.selProd.clear(); pintarListaProductos(); };
     let t;
     $("#p-buscar").addEventListener("input", (e) => { clearTimeout(t); t = setTimeout(() => { E.filtro.texto = e.target.value; pintarListaProductos(); }, 120); });
     $("#p-cat").addEventListener("change", (e) => { E.filtro.categoria = e.target.value; pintarListaProductos(); });
@@ -587,7 +609,8 @@
     return E.productos.filter((p) => {
       if (E.filtro.categoria && p.categoria !== E.filtro.categoria) return false;
       if (E.filtro.estado === "oculto" && p.disponible !== false) return false;
-      if (E.filtro.estado && E.filtro.estado !== "oculto" && T.estado(p, E.cfg).tipo !== E.filtro.estado) return false;
+      if (E.filtro.estado === "visible" && p.disponible === false) return false;
+      if (E.filtro.estado && !["oculto", "visible"].includes(E.filtro.estado) && T.estado(p, E.cfg).tipo !== E.filtro.estado) return false;
       if (q.length) {
         const t = T.normalizar([p.nombre, p.codigo, p.marca, p.categoria, T.colores(p).map((c) => c.nombre).join(" ")].join(" "));
         return q.every((w) => t.includes(w));
@@ -605,18 +628,21 @@
     }
     if (!lista.length) { el.innerHTML = '<div class="vacio-admin"><strong>Sin resultados</strong>Prueba con otra búsqueda.</div>'; return; }
     const ordenable = !E.filtro.texto && !E.filtro.estado;
-    el.innerHTML = '<div class="tabla"><div class="fila-prod cabeza"><span></span><span></span><span>Producto</span><span>Categoría</span><span>Precio</span><span>Stock</span><span style="text-align:right">Acciones</span></div>' +
+    const conStock = T.controlaStock();
+    const todosSel = lista.length && lista.every((x) => E.selProd.has(String(x.id)));
+    el.innerHTML = '<div class="tabla"><div class="fila-prod cabeza"><span><label class="sel-prod" title="Seleccionar todos"><input type="checkbox" id="p-todos"' + (todosSel ? " checked" : "") + ' aria-label="Seleccionar todos"></label></span><span></span><span>Producto</span><span>Categoría</span><span>Precio</span><span>' + (conStock ? "Stock" : "En la tienda") + '</span><span style="text-align:right">Acciones</span></div>' +
       lista.map((p) => {
         const st = T.estado(p, E.cfg);
         const sc = p.stock_color || {};
         const detalleStock = Object.keys(sc).length ? Object.entries(sc).map(([k, v]) => k + ": " + v).join(" · ") : "";
         return '<div class="fila-prod' + (p.disponible === false ? " oculto-tienda" : "") + '" data-id="' + p.id + '">' +
-          '<div class="mover">' + (ordenable ? '<button data-mover="-1" aria-label="Subir">' + icono("arriba") + '</button><button data-mover="1" aria-label="Bajar">' + icono("abajo") + "</button>" : "") + "</div>" +
+          '<div class="mover"><label class="sel-prod"><input type="checkbox" data-psel="' + p.id + '"' + (E.selProd.has(String(p.id)) ? " checked" : "") + ' aria-label="Seleccionar ' + esc(p.nombre) + '"></label>' + (ordenable ? '<button data-mover="-1" aria-label="Subir">' + icono("arriba") + '</button><button data-mover="1" aria-label="Bajar">' + icono("abajo") + "</button>" : "") + "</div>" +
           '<img src="' + esc(T.fotoPrincipal(p)) + '" alt="" loading="lazy">' +
           '<div class="c-info"><div class="nombre">' + esc(p.nombre || "(sin nombre)") + (p.disponible === false ? ' <small style="color:var(--peligro)">· oculto</small>' : "") + '</div><div class="sub">' + esc([p.codigo, p.marca].filter(Boolean).join(" · ")) + "</div></div>" +
           '<div class="c-cat sub">' + esc(p.categoria || "—") + "</div>" +
-          '<div class="c-precio"><b>' + T.dinero(T.precio(p, "detal", "divisas")) + "</b>" + (T.tieneMayor(p) ? '<div class="sub">Mayor ' + T.dinero(T.precio(p, "mayor", "divisas")) + "</div>" : T.precioBs(p) ? '<div class="sub">' + T.bs(T.precioBs(p)) + "</div>" : "") + "</div>" +
-          '<div class="c-stock"><span class="stock-badge ' + st.tipo + '" title="' + esc(detalleStock) + '"><i></i>' + (p.encargo ? "Encargo" : T.stockDe(p)) + '</span>' + (detalleStock ? '<div class="sub solo-escritorio">' + esc(detalleStock) + "</div>" : "") + "</div>" +
+          '<div class="c-precio"><b>' + T.dinero(T.precio(p, "detal", "divisas")) + "</b>" + (T.tieneMayor(p) ? '<div class="sub">Mayor ' + T.dinero(T.precio(p, "mayor", "divisas")) + "</div>" : E.cfg.bsEnDolares ? '<div class="sub">Pago en Bs ' + T.dinero(T.precio(p, "detal", "bcv")) + "</div>" : T.precioBs(p) ? '<div class="sub">' + T.bs(T.precioBs(p)) + "</div>" : "") + "</div>" +
+          (!conStock ? '<div class="c-stock"><button type="button" class="sw-tienda" data-accion="visible" aria-pressed="' + (p.disponible !== false) + '" title="' + (p.disponible === false ? "Mostrar en la tienda" : "Ocultar de la tienda") + '"><i></i><span>' + (p.disponible === false ? "Oculto" : "Visible") + "</span></button></div>" :
+          '<div class="c-stock"><span class="stock-badge ' + st.tipo + '" title="' + esc(detalleStock) + '"><i></i>' + (p.encargo ? "Encargo" : T.stockDe(p)) + '</span>' + (detalleStock ? '<div class="sub solo-escritorio">' + esc(detalleStock) + "</div>" : "") + "</div>") +
           '<div class="acciones">' +
           '<button class="icono-boton" data-accion="visible" title="' + (p.disponible === false ? "Mostrar en la tienda" : "Ocultar de la tienda") + '">' + icono(p.disponible === false ? "ojo" : "ojo") + "</button>" +
           '<button class="icono-boton" data-accion="duplicar" title="Duplicar">' + icono("copiar") + "</button>" +
@@ -624,7 +650,20 @@
           '<button class="icono-boton" data-accion="borrar" title="Borrar">' + icono("basura") + "</button>" +
           "</div></div>";
       }).join("") + "</div>";
+    const pintarLoteP = () => {
+      const n = E.selProd.size;
+      $("#p-lote").classList.toggle("oculto", !n);
+      $("#p-n").textContent = n + (n === 1 ? " producto seleccionado" : " productos seleccionados");
+    };
+    pintarLoteP();
+    el.onchange = (e) => {
+      if (e.target.id === "p-todos") { lista.forEach((x) => (e.target.checked ? E.selProd.add(String(x.id)) : E.selProd.delete(String(x.id)))); pintarListaProductos(); return; }
+      const c = e.target.closest("[data-psel]"); if (!c) return;
+      if (c.checked) E.selProd.add(c.dataset.psel); else E.selProd.delete(c.dataset.psel);
+      pintarLoteP();
+    };
     el.onclick = async (e) => {
+      if (e.target.closest(".sel-prod")) return;
       const fila = e.target.closest("[data-id]");
       if (!fila) return;
       const p = E.productos.find((x) => String(x.id) === fila.dataset.id);
@@ -729,7 +768,7 @@
       '<p class="ayuda">Si el producto tiene colores, escribe el stock de cada uno y el total se calcula solo.</p>' +
       '<div id="ed-colores" class="lista-orden"></div>' +
       '<div class="rejilla-campos">' + campo("Stock total", "stock", p.stock || 0, { attrs: ' inputmode="numeric" id="ed-stock"' }) + "</div></div>" +
-      '<div class="seccion-form"><h3>Fotos y videos <small class="ayuda">Se aligeran solas (máx. 900 px)</small></h3>' +
+      '<div class="seccion-form"><h3>Fotos y videos <small class="ayuda">Se aligeran solas (máx. 1600 px, buena calidad)</small></h3>' +
       '<p class="ayuda">Fotos recortadas con fondo blanco o transparente: lucen flotando con sombra. Fotos <b>de ambiente</b> (el mueble en una sala, cocina…): marca «Ambiente» para que llenen la tarjeta. Si el producto es <b>Destacado</b> y su primera foto es de ambiente, sale en el carrusel grande de la portada.</p>' +
       '<div class="fotos-editor" id="ed-fotos"></div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="boton claro pequeno" id="ed-enlace">' + icono("mas") + "Agregar por enlace</button></div>" +
@@ -852,7 +891,7 @@
         try {
           const esVideo = /^video\//.test(archivo.type) || /\.(mp4|mov|webm)$/i.test(archivo.name);
           if (esVideo && archivo.size > 40 * 1024 * 1024) { T.tostada("El video " + archivo.name + " pesa más de 40 MB. Recórtalo o compártelo por enlace.", 5000); continue; }
-          const blob = esVideo ? archivo : await aligerar(archivo, 900);
+          const blob = esVideo ? archivo : await aligerar(archivo, 1600);
           const url = await F.subir(blob, esVideo ? "videos" : "productos", nombreBase);
           ed.subidas.push(url);
           ed.fotos.push({ url, color: "", tipo: esVideo ? "video" : "foto" });
@@ -1034,13 +1073,14 @@
       const c = p.cliente || {};
       const items = (p.items || []).map((i) => {
         const prod = E.productos.find((x) => String(x.id) === String(i.id));
-        const hay = prod ? (prod.encargo ? Infinity : T.stockDe(prod, i.color)) : 0;
+        const hay = prod ? (prod.encargo ? Infinity : T.hay(prod, i.color)) : 0;
         const falta = !prod ? "Producto ya no existe" : hay < i.cantidad ? "Stock actual: " + hay : "";
         return "<div><span>" + i.cantidad + " × " + esc(i.nombre) + (i.color ? " (" + esc(i.color) + ")" : "") + (i.codigo ? ' <small class="ayuda">' + esc(i.codigo) + "</small>" : "") + (falta ? '<br><span class="falta">' + esc(falta) + "</span>" : "") + "</span><b>" + T.dinero(i.subtotal != null ? i.subtotal : i.precio * i.cantidad) + "</b></div>";
       }).join("");
       const waCliente = c.telefono ? T.enlaceWa(c.telefono, "Hola " + (c.nombre || "") + ", te escribimos de " + E.cfg.nombreTienda + " por tu pedido " + (p.codigo || "") + ".") : "";
       return '<article class="pedido" data-id="' + esc(p.id) + '">' +
         '<div class="pedido-cabeza"><label class="pedido-sel" title="Seleccionar"><input type="checkbox" data-sel="' + esc(p.id) + '"' + (E.selPedidos.has(p.id) ? " checked" : "") + ' aria-label="Seleccionar pedido ' + esc(p.codigo || "") + '"></label><strong>' + esc(p.codigo || "Pedido") + "</strong><span>" + fecha(p.creado) + (E.cfg.ventaMayor ? " · " + (p.tipo_precio === "mayor" ? "al mayor" : "al detal") : "") + " · " + esc(p.forma_pago === "bcv" ? "Bolívares" : p.forma_pago === "divisas" ? "Divisas" : p.forma_pago || "") + "</span></div>" +
+        (c.vendedor ? '<div class="pedido-vendedor">' + icono("personas") + "Vendedor: <b>" + esc(c.vendedor) + "</b></div>" : "") +
         '<div class="pedido-cliente"><b>' + esc(c.nombre || "") + "</b>" + (c.cedula ? " · " + esc(c.cedula) : "") + " · " + esc(c.telefono || "") + (c.ciudad ? "<br>" + esc(c.ciudad) : "") + (c.entrega ? " · " + esc(c.entrega) : "") + (p.nota ? "<br><i>Nota: " + esc(p.nota) + "</i>" : "") + "</div>" +
         '<div class="pedido-items">' + items + "</div>" +
         '<div class="pedido-total"><span>Total</span><span>' + T.dinero(p.total) + (p.total_bs ? ' <small class="ayuda">· ' + T.bs(p.total_bs) + "</small>" : "") + "</span></div>" +
@@ -1069,7 +1109,7 @@
         try { await D.borrarPedido(p.id); F.borrar([p.pdf_url]); E.pedidos = E.pedidos.filter((x) => x !== p); pintarGlobo(); pintarPedidos(); T.tostada("Pedido rechazado"); } catch (ex) { falla(ex); }
       }
       if (b.dataset.pd === "aceptar") {
-        const faltas = (p.items || []).filter((i) => { const prod = E.productos.find((x) => String(x.id) === String(i.id)); return prod && !prod.encargo && T.stockDe(prod, i.color) < i.cantidad; });
+        const faltas = (p.items || []).filter((i) => { const prod = E.productos.find((x) => String(x.id) === String(i.id)); return prod && !prod.encargo && T.hay(prod, i.color) < i.cantidad; });
         const texto = "Se descontará del stock:<br>" + (p.items || []).map((i) => "• " + i.cantidad + " × " + esc(i.nombre) + (i.color ? " (" + esc(i.color) + ")" : "")).join("<br>") +
           (faltas.length ? '<br><br><b style="color:var(--peligro)">Ojo: algunos productos no tienen stock suficiente; quedarán en 0.</b>' : "") + "<br><br>Luego el pedido se borra de la lista.";
         if (!(await confirmar("Aceptar pedido " + (p.codigo || ""), texto, "Aceptar y descontar"))) return;
@@ -1109,7 +1149,7 @@
       // suma de lo que se descuenta, para avisar si falta stock
       const suma = {};
       sel.forEach((x) => (x.items || []).forEach((i) => { const k = i.id + "|" + (i.color || ""); suma[k] = (suma[k] || 0) + i.cantidad; }));
-      const faltan = Object.keys(suma).filter((k) => { const [id, color] = k.split("|"); const prod = E.productos.find((x) => String(x.id) === id); return prod && !prod.encargo && T.stockDe(prod, color) < suma[k]; });
+      const faltan = Object.keys(suma).filter((k) => { const [id, color] = k.split("|"); const prod = E.productos.find((x) => String(x.id) === id); return prod && !prod.encargo && T.hay(prod, color) < suma[k]; });
       const texto = "Se aceptarán y se descontará el stock de:<br>" + sel.map((x) => "• " + esc(x.codigo || "Pedido") + " · " + esc((x.cliente || {}).nombre || "") + " · " + T.dinero(x.total)).join("<br>") +
         (faltan.length ? '<br><br><b style="color:var(--peligro)">Ojo: ' + faltan.length + " producto(s) no alcanzan para todos; quedarán en 0.</b>" : "") + "<br><br>Luego se borran de la lista.";
       if (!(await confirmar("Aceptar " + sel.length + " pedidos", texto, "Aceptar " + sel.length))) return;
@@ -1133,7 +1173,7 @@
     const items = JSON.parse(JSON.stringify(p.items || []));
     const c = Object.assign({}, p.cliente || {});
     const tipo = p.tipo_precio === "mayor" ? "mayor" : "detal";
-    const pago = p.total_bs ? "bcv" : "divisas"; // en pedidos en Bs el precio ya trae la brecha
+    const pago = p.total_bs || /\(Bs\)|Bolívares|bolívares/.test(p.forma_pago || "") ? "bcv" : "divisas"; // en pedidos en Bs el precio ya trae la brecha
     const prodDe = (i) => E.productos.find((x) => String(x.id) === String(i.id));
     // guarda lo escrito en las filas antes de volver a pintar
     function leerFilas() {
@@ -1148,7 +1188,7 @@
     }
     function totalTexto() {
       const t = items.reduce((a, i) => a + (Number(i.precio) || 0) * (Number(i.cantidad) || 0), 0);
-      return T.dinero(Math.round(t * 100) / 100) + (pago === "bcv" && E.cfg.tasaBCV ? " · " + T.bs(Math.round(t * E.cfg.tasaBCV * 100) / 100) : "");
+      return T.dinero(Math.round(t * 100) / 100) + (pago === "bcv" && E.cfg.tasaBCV && !E.cfg.bsEnDolares ? " · " + T.bs(Math.round(t * E.cfg.tasaBCV * 100) / 100) : "");
     }
     const ins = 'style="border:1px solid var(--linea);border-radius:12px;padding:0 10px;min-width:0"';
     function fila(i, k) {
@@ -1187,7 +1227,7 @@
       if (!q.length) { caja.innerHTML = ""; return; }
       const lista = E.productos.filter((x) => { const t = T.normalizar([x.nombre, x.codigo, x.categoria].join(" ")); return q.every((w) => t.includes(w)); }).slice(0, 8);
       caja.innerHTML = lista.map((x) => {
-        const st = x.encargo ? "Por encargo" : "Stock " + T.stockDe(x);
+        const st = x.encargo ? "Por encargo" : T.controlaStock() ? "Stock " + T.stockDe(x) : (x.disponible === false ? "Oculto" : "Visible");
         return '<button type="button" class="res-ped" data-agregar="' + x.id + '">' + (T.fotos(x).length ? '<img src="' + esc(T.fotoPrincipal(x)) + '" alt="">' : '<span class="sin-foto"></span>') +
           "<span><b>" + esc(x.nombre) + "</b><small>" + esc([x.codigo, st].filter(Boolean).join(" · ")) + "</small></span><em>" + T.dinero(T.precio(x, tipo, pago)) + "</em></button>";
       }).join("") || '<p class="ayuda" style="margin:6px 0">No hay productos con esa búsqueda.</p>';
@@ -1207,7 +1247,7 @@
         leerFilas();
         const prod = E.productos.find((x) => String(x.id) === ag.dataset.agregar);
         const cols = T.colores(prod);
-        const color = cols.length ? (cols.find((x) => prod.encargo || T.stockDe(prod, x.nombre) > 0) || cols[0]).nombre : "";
+        const color = cols.length ? (cols.find((x) => prod.encargo || T.hay(prod, x.nombre) > 0) || cols[0]).nombre : "";
         const ya = items.find((i) => String(i.id) === String(prod.id) && (i.color || "") === color);
         if (ya) ya.cantidad += 1;
         else { const precio = T.precio(prod, tipo, pago); items.push({ id: prod.id, nombre: prod.nombre, codigo: prod.codigo || "", color, cantidad: 1, precio, subtotal: precio }); }
@@ -1229,7 +1269,7 @@
       const cambios = {
         items, total,
         total_bs: p.total_bs && E.cfg.tasaBCV ? Math.round(total * E.cfg.tasaBCV * 100) / 100 : p.total_bs,
-        cliente: { nombre: v.nombre, telefono: v.telefono, cedula: v.cedula, ciudad: v.ciudad, entrega: v.entrega },
+        cliente: Object.assign({ nombre: v.nombre, telefono: v.telefono, cedula: v.cedula, ciudad: v.ciudad, entrega: v.entrega }, c.vendedor ? { vendedor: c.vendedor } : {}),
         nota: v.nota || null,
       };
       const listo = ocupado(e.currentTarget);
@@ -1420,7 +1460,7 @@
       const caja = inp.closest(".bloque-img");
       $(".progreso", caja).textContent = "Subiendo…";
       try {
-        const blob = await aligerar(inp.files[0], 900);
+        const blob = await aligerar(inp.files[0], 1600);
         const url = await F.subir(blob, clave === "portada-img" || clave === "banda-img" || clave.startsWith("heroe-img-") || clave.startsWith("pagfoto-") || clave.startsWith("gal-img-") ? "portada" : clave.startsWith("res") ? "resenas" : "colecciones", clave);
         ponerImagen(clave, url);
       } catch (ex) { falla(ex); $(".progreso", caja).textContent = ""; }
@@ -1538,11 +1578,16 @@
       campo("Brecha cambiaria (%)", "brecha", c.brecha, { attrs: ' inputmode="decimal" id="aj-brecha"', ayuda: "Ejemplo: 25 = el precio en Bs es un 25 % más que en divisas." }) +
       '</div><p class="vista-bs" id="aj-ejemplo"></p><div class="interruptores">' +
       interruptor("Calcular el precio en Bs automáticamente", "precioBsAutomatico", c.precioBsAutomatico) +
-      interruptor("Vender también al mayor", "ventaMayor", c.ventaMayor) + "</div></div>" +
+      interruptor("Mostrar el precio de pago en Bs en dólares (se cambia a tasa BCV al pagar)", "bsEnDolares", c.bsEnDolares) +
+      interruptor("Vender también al mayor", "ventaMayor", c.ventaMayor) + "</div>" +
+      '<p class="ayuda">Con «en dólares» la tienda muestra el precio de pago en bolívares en $ (grande) y, debajo, más pequeño, el precio para pago en divisas. Ejemplo: <b>$125</b> · Divisas $100.</p></div>' +
+      '<div class="tarjeta-admin"><h3>Vendedores <button type="button" class="boton claro pequeno" id="vd-agregar">' + icono("mas") + 'Vendedor</button></h3><p class="ayuda">En el carrito el cliente elige quién lo atiende y el pedido llega al <b>WhatsApp de ese vendedor</b>. Si no elige, llega al WhatsApp de pedidos. Cada vendedor puede compartir su propio enlace: <b>arkeohome.com/?v=1</b>, <b>?v=2</b>, <b>?v=3</b>… y el carrito ya lo trae marcado.</p><div id="vd-lista" class="lista-orden"></div></div>' +
       '<div class="tarjeta-admin"><h3>Métodos de pago <button type="button" class="boton claro pequeno" id="mp-agregar">' + icono("mas") + 'Método</button></h3><p class="ayuda">Marca los que quieres que aparezcan en la tienda y en el carrito. En «Datos» puedes poner el correo de Zelle, el ID de Binance, etc. (salen en la página de pagos).</p><div id="mp-lista" class="lista-orden"></div></div>' +
       '<div class="tarjeta-admin"><h3>Ventas</h3><div class="rejilla-campos">' +
       (c.ventaMayor ? campo("Mínimo de piezas para precio al mayor", "minimoMayor", c.minimoMayor, { attrs: ' inputmode="numeric"' }) : oculto("minimoMayor", c.minimoMayor)) +
-      campo("Aviso «¡Pocas unidades!» desde", "pocasUnidades", c.pocasUnidades, { attrs: ' inputmode="numeric"', ayuda: "Si quedan esta cantidad o menos." }) +
+      '<div class="interruptores" style="grid-column:1/-1">' + interruptor("Llevar la existencia por cantidad (stock)", "controlarStock", c.controlarStock) + '</div>' +
+      '<p class="ayuda" style="grid-column:1/-1">Apagado: no se usa el stock; todo producto <b>visible</b> se puede pedir. Para dejar de ofrecer uno, ocúltalo en Productos (👁).</p>' +
+      (c.controlarStock ? campo("Aviso «¡Pocas unidades!» desde", "pocasUnidades", c.pocasUnidades, { attrs: ' inputmode="numeric"', ayuda: "Si quedan esta cantidad o menos." }) : oculto("pocasUnidades", c.pocasUnidades)) +
       campo("Texto para productos por encargo", "notaEncargo", c.notaEncargo, { doble: true }) +
       campo("Datos para pagar (página de pagos)", "datosPago", c.datosPago, { tipo: "area", doble: true, filas: 4, placeholder: "- Pago móvil: Banco …, C.I. …, Tel. …\n- Zelle: correo@…" }) +
       campo("Agencias de envío", "agencias", c.agencias, { tipo: "area", filas: 2, placeholder: "MRW, Zoom, Tealca" }) +
@@ -1568,6 +1613,19 @@
         '<button type="button" class="icono-boton" data-mp-x aria-label="Quitar">' + icono("basura") + "</button></div>").join("");
     };
     pintarMetodos();
+    // Vendedores
+    const vendedores = (c.vendedores || []).map((x) => Object.assign({}, x));
+    const pintarVendedores = () => {
+      $("#vd-lista").innerHTML = vendedores.map((x, i) =>
+        '<div class="fila-metodo fila-vendedor" data-i="' + i + '"><b class="num-vend">' + (i + 1) + "</b>" +
+        '<input data-vd="nombre" value="' + esc(x.nombre || "") + '" placeholder="Nombre (ej.: Vendedor ' + (i + 1) + ' o María)">' +
+        '<input data-vd="whatsapp" value="' + esc(x.whatsapp || "") + '" inputmode="tel" placeholder="WhatsApp (0414-1234567)">' +
+        '<button type="button" class="icono-boton" data-vd-x aria-label="Quitar">' + icono("basura") + "</button></div>").join("") || '<p class="ayuda">Sin vendedores: los pedidos llegan al WhatsApp de pedidos.</p>';
+    };
+    pintarVendedores();
+    $("#vd-agregar").onclick = () => { vendedores.push({ nombre: "Vendedor " + (vendedores.length + 1), whatsapp: "" }); pintarVendedores(); };
+    $("#vd-lista").addEventListener("input", (e) => { const f = e.target.closest("[data-i]"); if (f && e.target.dataset.vd) vendedores[Number(f.dataset.i)][e.target.dataset.vd] = e.target.value; });
+    $("#vd-lista").addEventListener("click", (e) => { const f = e.target.closest("[data-i]"); if (f && e.target.closest("[data-vd-x]")) { vendedores.splice(Number(f.dataset.i), 1); pintarVendedores(); } });
     $("#mp-agregar").onclick = () => { metodos.push({ nombre: "", moneda: "divisas", detalle: "", activo: true }); pintarMetodos(); };
     $("#mp-lista").addEventListener("input", (e) => { const f = e.target.closest("[data-i]"); if (f && e.target.dataset.mp) metodos[Number(f.dataset.i)][e.target.dataset.mp] = e.target.type === "checkbox" ? e.target.checked : e.target.value; });
     $("#mp-lista").addEventListener("change", (e) => { const f = e.target.closest("[data-i]"); if (f && e.target.dataset.mp) metodos[Number(f.dataset.i)][e.target.dataset.mp] = e.target.type === "checkbox" ? e.target.checked : e.target.value; });
@@ -1653,10 +1711,13 @@
           tasaBCV: tasa, tasaFecha: tasa !== Number(actual.tasaBCV) ? new Date().toISOString().slice(0, 10) : actual.tasaFecha || "",
           minimoMayor: Math.max(1, ent(v.minimoMayor) || 1), pocasUnidades: ent(v.pocasUnidades), notaEncargo: v.notaEncargo.trim(),
           brecha: Math.max(0, num(v.brecha) || 0), precioBsAutomatico: !!v.precioBsAutomatico, ventaMayor: !!v.ventaMayor,
+          bsEnDolares: !!v.bsEnDolares, controlarStock: !!v.controlarStock,
+          vendedores: vendedores.map((x) => ({ nombre: String(x.nombre || "").trim(), whatsapp: String(x.whatsapp || "").trim() })).filter((x) => x.nombre && x.whatsapp),
           metodosPago: metodos.filter((m) => m.nombre.trim()).map((m) => ({ nombre: m.nombre.trim(), moneda: m.moneda, detalle: (m.detalle || "").trim(), activo: !!m.activo })),
           datosPago: v.datosPago.trim(), agencias: v.agencias.trim(), ubicacion: v.ubicacion.trim(),
           workerUrl: v.workerUrl.trim().replace(/\/+$/, ""), diasPedidos: Math.max(1, ent(v.diasPedidos) || 30),
         });
+        if (vendedores.some((x) => String(x.nombre || "").trim() && !String(x.whatsapp || "").replace(/\D/g, ""))) T.tostada("Un vendedor sin WhatsApp no se guarda", 4000);
         await D.guardarConfig(nuevo);
         E.cfg = T.unirAjustes(nuevo);
         T.pintarComun(E.cfg); pintarTasa(); avisos();

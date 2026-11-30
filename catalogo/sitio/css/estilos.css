@@ -1564,3 +1564,16 @@ body { background: #ffffff; color: var(--negro); }
 .ml-cats img.recorte { object-fit: contain; padding: 8px; background: rgba(255,255,255,.92); }
 .cat-foto img { mix-blend-mode: normal; }
 .cat-foto:not(.ambiente) img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; }
+
+/* Fotos más grandes: el producto llena la tarjeta y la ficha */
+.producto .foto img:not(.cubrir) { padding: 3%; }
+.galeria-principal img:not(.cubrir) { padding: 2%; mix-blend-mode: normal; }
+.producto .foto { aspect-ratio: 1 / 1; }
+
+/* Precio: pago en Bs (en $) grande y, debajo, pago en divisas discreto */
+.producto .precios .precio-div { font-size: 12.5px; font-weight: 600; color: var(--grafito); letter-spacing: .01em; }
+.tabla-precios.bs-usd .caja-precio:not(.activa) strong { font-size: 22px; }
+.tabla-precios.bs-usd .caja-precio:not(.activa) { background: #f4f6f8; }
+
+/* Vendedores en el carrito */
+.metodos-pago.vendedores button[aria-pressed="true"] { background: var(--marino); }

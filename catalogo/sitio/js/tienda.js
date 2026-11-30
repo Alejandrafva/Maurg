@@ -26,6 +26,8 @@
     ofertas: false,
     mostrar: POR_PAGINA,
     carrito: leerCarrito(),
+    // vendedor: se puede elegir en el carrito o venir en el enlace (?v=2 = vendedor 2)
+    vendedor: (() => { const v = URLP.get("v"); if (v) { T.guardarMemoria("vendedor", v); return v; } return T.leerMemoria("vendedor") || ""; })(),
     pago: T.leerMemoria("pago") || "divisas",
     metodo: T.leerMemoria("metodo") || "",
     cliente: T.leerMemoria("cliente") || {},
@@ -167,7 +169,7 @@
       const pr = T.precio(x.p, "detal", "divisas");
       return '<button class="heroe-tarjeta ' + clase + '" data-abrir="' + x.p.id + '">' +
         '<img src="' + esc(T.fotoPrincipal(x.p)) + '" alt="" loading="lazy">' +
-        (clase === "actual" ? "<span><b>" + esc(x.p.nombre) + "</b><small>" + esc(x.p.categoria || "") + "</small><em>" + T.dinero(pr) + (T.precioBs(x.p) ? " · " + T.bs(T.precioBs(x.p)) : "") + "</em><i>Ver producto</i></span>" : "") + "</button>";
+        (clase === "actual" ? "<span><b>" + esc(x.p.nombre) + "</b><small>" + esc(x.p.categoria || "") + "</small><em>" + (bsUsd() ? T.dinero(T.precio(x.p, "detal", "bcv")) + " · divisas " + T.dinero(pr) : T.dinero(pr) + (T.precioBs(x.p) ? " · " + T.bs(T.precioBs(x.p)) : "")) + "</em><i>Ver producto</i></span>" : "") + "</button>";
     };
     const act = heroe.slides[heroe.i], sig = heroe.slides[(heroe.i + 1) % n];
     const cont = $("#heroe-tarjetas");
@@ -451,13 +453,18 @@
     return e.join("");
   }
 
+  // Modo «Bs en dólares»: el precio principal es el de pago en bolívares expresado en $ (con la brecha);
+  // al pagar se cambia a Bs con la tasa BCV del día. Debajo, más discreto, el precio para pago en divisas.
+  const bsUsd = () => !!estado.cfg.bsEnDolares && !estado.cfg.ventaMayor;
+  const conBrecha = (v) => Math.round((Number(v) || 0) * (1 + (Number(estado.cfg.brecha) || 0) / 100) * 100) / 100;
+
   // Color elegido en cada tarjeta (con los puntos de color)
   const colorTarjeta = {};
   function colorInicial(p) {
     const cols = T.colores(p);
     if (!cols.length) return "";
     if (colorTarjeta[p.id] && cols.some((c) => c.nombre === colorTarjeta[p.id])) return colorTarjeta[p.id];
-    return (cols.find((c) => p.encargo || T.stockDe(p, c.nombre) > 0) || cols[0]).nombre;
+    return (cols.find((c) => p.encargo || T.hay(p, c.nombre) > 0) || cols[0]).nombre;
   }
   function fotoTarjeta(p) {
     const elegido = colorTarjeta[p.id];
@@ -474,7 +481,9 @@
     const dd = T.precio(p, "detal", "divisas");
     const dm = T.precio(p, "mayor", "divisas");
     const bsTarjeta = T.precioBs(p);
-    const antes = Number(p.precio_antes) > dd ? "<s>" + T.dinero(p.precio_antes) + "</s>" : "";
+    const enBs = bsUsd();
+    const principal = enBs ? T.precio(p, "detal", "bcv") : dd;
+    const antes = Number(p.precio_antes) > dd ? "<s>" + T.dinero(enBs ? conBrecha(p.precio_antes) : p.precio_antes) + "</s>" : "";
     const colores = T.colores(p);
     const sel = colorInicial(p);
     const puntos = colores.length > 1 ? '<div class="puntos" role="group" aria-label="Colores">' + colores.slice(0, 7).map((c) =>
@@ -487,8 +496,8 @@
       '<div class="info">' +
         '<span class="ref">' + esc(p.categoria || p.codigo || "") + "</span>" +
         '<h3><button data-abrir="' + p.id + '">' + esc(p.nombre) + "</button></h3>" +
-        '<div class="precios"><span class="precio">' + T.dinero(dd) + antes + "</span>" +
-          (T.tieneMayor(p) && dm < dd ? '<span class="precio-bs">Mayor ' + T.dinero(dm) + "</span>" : bsTarjeta ? '<span class="precio-bs">' + T.bs(bsTarjeta) + "</span>" : "") + "</div>" +
+        '<div class="precios"><span class="precio">' + T.dinero(principal) + antes + "</span>" +
+          (enBs ? '<span class="precio-bs precio-div">Divisas ' + T.dinero(dd) + "</span>" : T.tieneMayor(p) && dm < dd ? '<span class="precio-bs">Mayor ' + T.dinero(dm) + "</span>" : bsTarjeta ? '<span class="precio-bs">' + T.bs(bsTarjeta) + "</span>" : "") + "</div>" +
         puntos +
       "</div>" + accionesTarjeta(p, st) + "</article>";
   }
@@ -514,7 +523,7 @@
     if (!p) return;
     const colores = T.colores(p);
     if (!color && colores.length) {
-      const conStock = colores.find((c) => T.stockDe(p, c.nombre) > 0) || colores[0];
+      const conStock = colores.find((c) => T.hay(p, c.nombre) > 0) || colores[0];
       color = conStock.nombre;
     }
     ficha = { p, color: color || "", cantidad: 1, empujado: !sinHistorial };
@@ -543,7 +552,7 @@
     const colores = T.colores(p);
     const fotos = fotosParaColor(p, color);
     const tipoActual = tipoPrecio(unidadesCarrito());
-    const stock = T.stockDe(p, color);
+    const stock = T.hay(p, color);
     const max = p.encargo ? 999 : stock;
     if (ficha.cantidad > max) ficha.cantidad = Math.max(1, max);
 
@@ -563,7 +572,11 @@
       return '<div class="caja-precio' + (tipoActual === tipo ? " activa" : "") + '"><small>' + etiqueta + "</small><strong>" + T.dinero(d) + "</strong>" + lineaBcv + "</div>";
     };
     const precioBs = T.precioBs(p);
-    const precios = cfg.ventaMayor
+    const metodosDiv = esc(T.metodosActivos().filter((m) => m.moneda === "divisas").map((m) => m.nombre).join(" · ") || "Efectivo y pagos en dólares");
+    const precios = bsUsd()
+      ? '<div class="tabla-precios dos-monedas bs-usd"><div class="caja-precio activa"><small>Pago en bolívares</small><strong>' + T.dinero(T.precio(p, "detal", "bcv")) + "</strong><span>Se cambia a Bs a la tasa BCV del día</span></div>" +
+        '<div class="caja-precio"><small>Pago en divisas</small><strong>' + T.dinero(T.precio(p, "detal", "divisas")) + "</strong><span>" + metodosDiv + "</span></div></div>"
+      : cfg.ventaMayor
       ? '<div class="tabla-precios">' + cajaPrecio("detal", "Al detal") + (T.tieneMayor(p) ? cajaPrecio("mayor", "Al mayor · " + cfg.minimoMayor + "+ piezas") : "") + "</div>"
       : '<div class="tabla-precios dos-monedas"><div class="caja-precio activa"><small>En divisas</small><strong>' + T.dinero(T.precio(p, "detal", "divisas")) + "</strong><span>" + esc(T.metodosActivos().filter((m) => m.moneda === "divisas").map((m) => m.nombre).join(" · ") || "Efectivo y pagos en dólares") + "</span></div>" +
         '<div class="caja-precio"><small>En bolívares</small><strong>' + (precioBs ? T.bs(precioBs) : "Consultar") + "</strong><span>" + (cfg.tasaBCV ? "Tasa BCV " + T.numero(cfg.tasaBCV) + " Bs/$" : "Según la tasa BCV del día") + "</span></div></div>";
@@ -576,7 +589,7 @@
 
     const selColores = colores.length
       ? '<div><div class="etiqueta-campo">Color <span>' + esc(color) + "</span></div><div class=\"colores\">" +
-        colores.map((c) => '<button class="color' + (!p.encargo && T.stockDe(p, c.nombre) <= 0 ? " sin-stock" : "") + '" data-color="' + esc(c.nombre) + '" aria-pressed="' + (c.nombre === color) + '"><i style="background:' + esc(c.hex || "#ccc") + '"></i>' + esc(c.nombre) + "</button>").join("") +
+        colores.map((c) => '<button class="color' + (!p.encargo && T.hay(p, c.nombre) <= 0 ? " sin-stock" : "") + '" data-color="' + esc(c.nombre) + '" aria-pressed="' + (c.nombre === color) + '"><i style="background:' + esc(c.hex || "#ccc") + '"></i>' + esc(c.nombre) + "</button>").join("") +
         "</div></div>"
       : "";
 
@@ -770,7 +783,7 @@
   function agregar(id, color, cantidad) {
     const p = estado.productos.find((x) => String(x.id) === String(id));
     if (!p) return;
-    const max = p.encargo ? 999 : T.stockDe(p, color);
+    const max = p.encargo ? 999 : T.hay(p, color);
     const linea = estado.carrito.find((x) => String(x.id) === String(id) && (x.color || "") === (color || ""));
     const actual = linea ? linea.cantidad : 0;
     const nueva = Math.min(max, actual + cantidad);
@@ -789,7 +802,7 @@
       const p = estado.productos.find((q) => String(q.id) === String(x.id));
       if (!p) return null;
       const precio = T.precio(p, tipo, estado.pago);
-      return { x, p, precio, subtotal: precio * x.cantidad, max: p.encargo ? 999 : T.stockDe(p, x.color) };
+      return { x, p, precio, subtotal: precio * x.cantidad, max: p.encargo ? 999 : T.hay(p, x.color) };
     }).filter(Boolean);
   }
 
@@ -811,7 +824,7 @@
       pie.innerHTML = '<button class="boton claro ancho" data-cerrar-carrito>Seguir viendo el catálogo</button>';
       return;
     }
-    elegirMetodo(T.metodosActivos());
+    elegirMetodo(metodosCarrito());
     const lineas = lineasCarrito();
     if (!lineas.length) {
       cuerpo.innerHTML = '<div class="listo"><div class="circulo" style="background:var(--tarjeta);color:var(--tinta)">' + icono("bolsa") + "</div><h3>Tu pedido está vacío</h3><p>Agrega productos desde el catálogo.</p></div>";
@@ -819,7 +832,7 @@
       return;
     }
     const cfg = estado.cfg;
-    const metodos = T.metodosActivos();
+    const metodos = metodosCarrito();
     const unidades = unidadesCarrito();
     const tipo = tipoPrecio(unidades);
     const total = lineasCarrito().reduce((a, l) => a + l.subtotal, 0);
@@ -838,6 +851,7 @@
       '<div class="derecha"><strong>' + T.dinero(l.subtotal) + '</strong><button class="quitar" data-quitar="' + lineaClave(l.x) + '">Quitar</button></div></div>'
     ).join("") +
       '<div class="formulario" id="form-pedido">' +
+      selectorVendedor() +
       "<h3>¿Cómo vas a pagar?</h3>" +
       (metodos.length
         ? '<div class="metodos-pago" role="group" aria-label="Forma de pago">' + metodos.map((m) => '<button data-metodo="' + esc(m.nombre) + '" aria-pressed="' + (estado.metodo === m.nombre) + '"><b>' + esc(m.nombre) + "</b><small>" + (m.moneda === "bs" ? "En bolívares" : "En divisas") + "</small></button>").join("") + "</div>"
@@ -853,7 +867,9 @@
     const enBs = estado.pago === "bcv";
     const totalBs = cfg.tasaBCV ? total * cfg.tasaBCV : 0;
     pie.innerHTML = '<div class="totales"><div><span>' + unidades + " pieza" + (unidades === 1 ? "" : "s") + (cfg.ventaMayor ? " · precio " + (tipo === "mayor" ? "al mayor" : "al detal") : "") + (estado.metodo ? " · " + esc(estado.metodo) : "") + "</span></div>" +
-      (enBs && totalBs
+      (enBs && bsUsd()
+        ? '<div class="total"><span>Total</span><span>' + T.dinero(total) + '</span></div><div class="bs"><span>Pagas en bolívares a la tasa BCV del día</span></div>'
+        : enBs && totalBs
         ? '<div class="total"><span>Total</span><span>' + T.bs(totalBs) + '</span></div><div class="bs"><span>Tasa BCV ' + T.numero(cfg.tasaBCV) + " Bs/$</span><span>Ref. " + T.dinero(total) + "</span></div>"
         : '<div class="total"><span>Total</span><span>' + T.dinero(total) + "</span></div>" + (enBs ? '<div class="bs"><span>En bolívares a la tasa BCV del día</span></div>' : "")) + "</div>" +
       (cfg.whatsapp || T.demo ? '<button class="boton whatsapp ancho" id="enviar-pedido">' + icono("whatsapp") + "Enviar pedido por WhatsApp</button>" : '<p class="nota-pequena" style="color:var(--peligro)">La tienda aún no configuró su WhatsApp.</p>') +
@@ -862,6 +878,29 @@
     function campo(k, etiqueta, v, tipoCampo, auto) {
       return '<label class="campo">' + etiqueta + '<input data-cliente="' + k + '" type="' + tipoCampo + '" autocomplete="' + auto + '" value="' + esc(v || "") + '"></label>';
     }
+  }
+
+  function vendedorActual() {
+    const vs = estado.cfg.vendedores || [];
+    const v = String(estado.vendedor || "");
+    if (/^\d+$/.test(v) && vs[Number(v) - 1]) return vs[Number(v) - 1];
+    return vs.find((x) => x.nombre === v) || null;
+  }
+  function selectorVendedor() {
+    const vs = estado.cfg.vendedores || [];
+    if (!vs.length) return "";
+    const act = vendedorActual();
+    return "<h3>¿Quién te atiende?</h3>" +
+      '<div class="metodos-pago vendedores" role="group" aria-label="Vendedor">' +
+      '<button data-vendedor="" aria-pressed="' + !act + '"><b>Cualquier asesor</b><small>Atención general</small></button>' +
+      vs.map((v, i) => '<button data-vendedor="' + (i + 1) + '" aria-pressed="' + (act === v) + '"><b>' + esc(v.nombre) + "</b><small>Vendedor " + (i + 1) + "</small></button>").join("") + "</div>";
+  }
+
+  // En el carrito: si se muestra el precio de pago en Bs y no hay un método en Bs activo, se ofrece «Bolívares»
+  function metodosCarrito() {
+    const ms = T.metodosActivos();
+    if (bsUsd() && ms.length && !ms.some((m) => m.moneda === "bs")) return ms.concat({ nombre: "Bolívares (tasa BCV)", moneda: "bs", activo: true });
+    return ms;
   }
 
   function elegirMetodo(metodos) {
@@ -884,7 +923,7 @@
     const c = estado.cliente;
     if (!c.nombre || c.nombre.trim().length < 3) return marcarError("nombre", "Escribe tu nombre");
     if (String(c.telefono || "").replace(/\D/g, "").length < 7) return marcarError("telefono", "Escribe un teléfono válido");
-    elegirMetodo(T.metodosActivos());
+    elegirMetodo(metodosCarrito());
     const lineas = lineasCarrito();
     const exceso = lineas.find((l) => l.x.cantidad > l.max);
     if (exceso) { T.tostada("Ajusta la cantidad de " + exceso.p.nombre + " (hay " + exceso.max + ")"); return; }
@@ -908,12 +947,13 @@
     const codigo = "P" + String(ahora.getFullYear()).slice(2) + String(ahora.getMonth() + 1).padStart(2, "0") + String(ahora.getDate()).padStart(2, "0") + "-" + id.slice(0, 4).toUpperCase();
     const pedido = {
       id, codigo,
-      cliente: { nombre: c.nombre.trim(), telefono: (c.telefono || "").trim(), cedula: (c.cedula || "").trim(), ciudad: (c.ciudad || "").trim(), entrega: (c.entrega || "").trim() },
+      cliente: Object.assign({ nombre: c.nombre.trim(), telefono: (c.telefono || "").trim(), cedula: (c.cedula || "").trim(), ciudad: (c.ciudad || "").trim(), entrega: (c.entrega || "").trim() },
+        vendedorActual() ? { vendedor: vendedorActual().nombre } : {}),
       items: lineas.map((l) => ({ id: l.p.id, nombre: l.p.nombre, codigo: l.p.codigo || "", color: l.x.color || "", cantidad: l.x.cantidad, precio: round2(l.precio), subtotal: round2(l.subtotal), foto: T.fotoPrincipal(l.p, l.x.color) })),
       tipo_precio: tipo,
-      forma_pago: estado.metodo ? estado.metodo + (estado.pago === "bcv" ? " (Bs)" : " (divisas)") : estado.pago === "bcv" ? "Bolívares" : "Divisas",
+      forma_pago: estado.metodo ? estado.metodo + (/\bBs\b|bolívares/i.test(estado.metodo) ? "" : estado.pago === "bcv" ? " (Bs)" : " (divisas)") : estado.pago === "bcv" ? "Bolívares" : "Divisas",
       total: round2(total),
-      total_bs: estado.pago === "bcv" && cfg.tasaBCV ? round2(total * cfg.tasaBCV) : null,
+      total_bs: estado.pago === "bcv" && cfg.tasaBCV && !bsUsd() ? round2(total * cfg.tasaBCV) : null,
       nota: (c.nota || "").trim() || null,
       pdf_url: null,
     };
@@ -933,7 +973,8 @@
 
     // 3) WhatsApp
     const texto = mensajePedido(pedido);
-    const wa = T.enlaceWa(cfg.whatsapp || "", texto);
+    const vend = vendedorActual();
+    const wa = T.enlaceWa((vend && vend.whatsapp) || cfg.whatsapp || "", texto);
     estado.carrito = [];
     guardarCarrito();
     pintarCarrito({ codigo, wa, pdf: pedido.pdf_url });
@@ -958,9 +999,11 @@
     L.push("");
     p.items.forEach((i) => L.push("• " + i.cantidad + " × " + i.nombre + (i.codigo ? " [" + i.codigo + "]" : "") + (i.color ? " (" + i.color + ")" : "") + " — " + T.dinero(i.subtotal)));
     L.push("");
-    L.push(p.total_bs ? "*Total: " + T.bs(p.total_bs) + "* (ref. " + T.dinero(p.total) + ")" : "*Total: " + T.dinero(p.total) + "*" + (cfg.ventaMayor ? " (precio " + (p.tipo_precio === "mayor" ? "al mayor" : "al detal") + ")" : ""));
+    if (!p.total_bs && /\(Bs\)|Bolívares|bolívares/.test(p.forma_pago || "") && bsUsd()) L.push("*Total: " + T.dinero(p.total) + "* (pago en Bs a la tasa BCV del día)");
+    else L.push(p.total_bs ? "*Total: " + T.bs(p.total_bs) + "* (ref. " + T.dinero(p.total) + ")" : "*Total: " + T.dinero(p.total) + "*" + (cfg.ventaMayor ? " (precio " + (p.tipo_precio === "mayor" ? "al mayor" : "al detal") + ")" : ""));
     L.push("Pago: " + p.forma_pago + (p.total_bs ? " · " + T.bs(p.total_bs) + " (tasa BCV " + T.numero(cfg.tasaBCV) + ")" : ""));
     L.push("");
+    if (p.cliente.vendedor) L.push("*Vendedor:* " + p.cliente.vendedor);
     L.push("*Cliente:* " + p.cliente.nombre + (p.cliente.cedula ? " · " + p.cliente.cedula : ""));
     L.push("Teléfono: " + p.cliente.telefono);
     if (p.cliente.ciudad) L.push("Ciudad: " + p.cliente.ciudad);
@@ -999,7 +1042,7 @@
     doc.setFontSize(9); doc.setTextColor(110); texto("CLIENTE", M, y); texto("CONDICIONES", W / 2 + 10, y);
     doc.setTextColor(21); doc.setFontSize(11);
     const cli = [p.cliente.nombre, p.cliente.cedula && "C.I./RIF: " + p.cliente.cedula, "Tel.: " + p.cliente.telefono, p.cliente.ciudad, p.cliente.entrega].filter(Boolean);
-    const cond = [cfg.ventaMayor ? "Precio " + (p.tipo_precio === "mayor" ? "al mayor" : "al detal") : "", "Pago: " + p.forma_pago, p.total_bs ? "Tasa BCV: " + T.numero(cfg.tasaBCV) + " Bs/$" : ""].filter(Boolean);
+    const cond = [p.cliente && p.cliente.vendedor ? "Vendedor: " + p.cliente.vendedor : "", cfg.ventaMayor ? "Precio " + (p.tipo_precio === "mayor" ? "al mayor" : "al detal") : "", "Pago: " + p.forma_pago, p.total_bs ? "Tasa BCV: " + T.numero(cfg.tasaBCV) + " Bs/$" : ""].filter(Boolean);
     let y1 = y + 16, y2 = y + 16;
     cli.forEach((l) => { doc.splitTextToSize(l, W / 2 - M - 10).forEach((s) => { texto(s, M, y1); y1 += 15; }); });
     cond.forEach((l) => { texto(l, W / 2 + 10, y2); y2 += 15; });
@@ -1239,7 +1282,7 @@
         const l = buscarLinea(d.linea);
         if (!l) return;
         const p = estado.productos.find((x) => String(x.id) === String(l.id));
-        const max = p ? (p.encargo ? 999 : T.stockDe(p, l.color)) : 0;
+        const max = p ? (p.encargo ? 999 : T.hay(p, l.color)) : 0;
         const nueva = l.cantidad + Number(d.delta);
         if (nueva > max) { T.tostada("Solo hay " + max + " disponibles"); return; }
         l.cantidad = nueva;
@@ -1254,6 +1297,7 @@
         return;
       }
       if (d.pago) { estado.pago = d.pago; T.guardarMemoria("pago", d.pago); pintarCarrito(); return; }
+      if (d.vendedor !== undefined) { estado.vendedor = d.vendedor; T.guardarMemoria("vendedor", d.vendedor); pintarCarrito(); return; }
       if (d.metodo !== undefined) { estado.metodo = d.metodo; T.guardarMemoria("metodo", d.metodo); pintarCarrito(); return; }
       if (d.cerrarCarrito !== undefined) { cerrarCarrito(); return; }
       if (t.id === "enviar-pedido") { enviarPedido(); return; }
@@ -1273,7 +1317,7 @@
         const l = buscarLinea(clave);
         if (!l) return;
         const p = estado.productos.find((x) => String(x.id) === String(l.id));
-        const max = p ? (p.encargo ? 999 : T.stockDe(p, l.color)) : 0;
+        const max = p ? (p.encargo ? 999 : T.hay(p, l.color)) : 0;
         l.cantidad = Math.max(0, Math.min(max, parseInt(e.target.value, 10) || 0));
         if (!l.cantidad) estado.carrito = estado.carrito.filter((x) => x !== l);
         guardarCarrito(); pintarCarrito();
