@@ -22,6 +22,11 @@ const DEFAULT_DB = {
     inventorySyncMinutes: Number(process.env.INVENTORY_SYNC_MINUTES || 0),
     // Datos de la tienda leídos automáticamente de la fuente (pagos, envíos...). No se editan a mano.
     storeInfo: "",
+    // WhatsApp con QR: si la IA contesta sola a los clientes, y si se pausa cuando respondes tú desde el celular.
+    waAutoReply: true,
+    waPauseOnManual: true,
+    // Mensajes a personas que nunca te escribieron, enviados hoy (límite anti-spam).
+    coldSends: { day: "", count: 0 },
   },
   products: [],
   conversations: {},
@@ -219,13 +224,15 @@ export function searchProducts(query, limit = 8) {
 
 // ---------- Conversaciones ----------
 // Clave: "<canal>:<id del cliente>". Guardamos el historial en texto para darle contexto a la IA.
-export function getConversation(channel, userId) {
+export function getConversation(channel, userId, init = {}) {
   const key = `${channel}:${userId}`;
   if (!db.conversations[key]) {
-    db.conversations[key] = { key, channel, userId, name: "", botEnabled: true, needsHuman: false, messages: [], updatedAt: Date.now() };
+    db.conversations[key] = { key, channel, userId, name: "", botEnabled: true, needsHuman: false, messages: [], updatedAt: Date.now(), ...init };
   }
   return db.conversations[key];
 }
+
+export const hasMessage = (conv, id) => Boolean(id) && conv.messages.some((m) => m.id === id);
 
 export function appendMessage(conv, role, text, extra = {}) {
   conv.messages.push({ role, text, at: Date.now(), ...extra });
@@ -242,10 +249,61 @@ export function updateConversation(key, patch) {
   return c;
 }
 
+// Chats internos que no se muestran en la bandeja (el chat del dueño con su asistente).
+const HIDDEN_CHANNELS = new Set(["asistente"]);
+
 export const listConversations = () =>
   Object.values(db.conversations)
+    .filter((c) => !HIDDEN_CHANNELS.has(c.channel))
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .map(({ messages, ...c }) => ({ ...c, last: messages.at(-1) }));
+
+/**
+ * Chats que ya existían en el WhatsApp al vincularlo con QR: se guardan para verlos en el panel,
+ * con la IA pausada (así no le contesta sola a tus contactos personales).
+ * items: [{ jid, name, messageId, fromMe, text, hasImage, at }]
+ */
+export function importHistory(channel, items, names = new Map(), maxPerChat = 30) {
+  const byChat = new Map();
+  for (const it of items) {
+    if (!byChat.has(it.jid)) byChat.set(it.jid, []);
+    byChat.get(it.jid).push(it);
+  }
+  let chats = 0;
+  for (const [jid, list] of byChat) {
+    const conv = getConversation(channel, jid, { botEnabled: false, imported: true });
+    if (!conv.name) conv.name = names.get(jid) || list.find((m) => m.name)?.name || "";
+    const fresh = list
+      .filter((m) => !hasMessage(conv, m.messageId))
+      .sort((a, b) => a.at - b.at)
+      .slice(-maxPerChat);
+    if (!fresh.length) continue;
+    const hadMessages = conv.messages.length > 0;
+    for (const m of fresh) {
+      conv.messages.push({ role: m.fromMe ? "owner" : "customer", text: m.hasImage && !m.text ? "[foto]" : m.text, at: m.at, id: m.messageId });
+    }
+    conv.messages.sort((a, b) => a.at - b.at);
+    if (conv.messages.length > 200) conv.messages = conv.messages.slice(-200);
+    // Ordenado por la fecha real del último mensaje, no por la hora en que se vinculó.
+    conv.updatedAt = Math.max(hadMessages ? conv.updatedAt : 0, conv.messages.at(-1).at);
+    chats++;
+  }
+  if (chats) save();
+  return chats;
+}
+
+// ---------- Límite de mensajes a personas nuevas ----------
+// Escribirle a mucha gente que no te conoce es lo que hace que WhatsApp bloquee un número.
+const today = () => new Date().toISOString().slice(0, 10);
+export function coldSendsLeft(max) {
+  const c = db.settings.coldSends;
+  return c?.day === today() ? Math.max(0, max - c.count) : max;
+}
+export function countColdSend() {
+  const c = db.settings.coldSends?.day === today() ? db.settings.coldSends : { day: today(), count: 0 };
+  db.settings.coldSends = { day: c.day, count: c.count + 1 };
+  save();
+}
 
 export const getConversationByKey = (key) => db.conversations[key];
 

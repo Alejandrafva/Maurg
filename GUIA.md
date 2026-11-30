@@ -120,7 +120,22 @@ La dirección de Render funciona perfecto para Meta. Si prefieres `bot.maurg.sho
 
 ---
 
-## Parte 7 — Conectar WhatsApp (1 hora)
+## Parte 6.5 — Opción rápida: WhatsApp con código QR (5 min, sin Meta)
+
+Si quieres empezar hoy sin esperar la aprobación de Meta:
+
+1. En tu panel ve a **Conexiones → 📱 Conectar WhatsApp con QR**.
+2. En el celular que tiene el WhatsApp: **⋮ / Configuración → Dispositivos vinculados → Vincular un dispositivo** y escanea el código.
+3. Escríbele a ese número desde otro teléfono: la IA debería contestar en unos segundos. Todo se ve en **Conversaciones**.
+4. Para hablar con tu **asistente personal**, abre en ese WhatsApp el chat **contigo mismo** y escríbele, por ejemplo: *"¿quién me escribió hoy?"*.
+
+⚠️ Usa un **número secundario**. Esta conexión no es la oficial y WhatsApp puede bloquear números que mandan spam. No le escribas a mucha gente que no te conoce (el bot tiene un límite de 20 personas nuevas por día).
+
+Más adelante, si quieres la conexión oficial (más estable, sin riesgo de bloqueo), sigue la Parte 7.
+
+---
+
+## Parte 7 — Conectar WhatsApp con la API oficial de Meta (1 hora)
 
 ### 7.1 El número
 Necesitas un número que **no esté registrado en la app de WhatsApp** (ni normal ni Business). Opciones:

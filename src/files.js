@@ -12,7 +12,6 @@ const DIRS = { media: path.join(DATA_DIR, "uploads"), customer: path.join(DATA_D
 for (const d of Object.values(DIRS)) fs.mkdirSync(d, { recursive: true });
 
 const BUCKET = process.env.SUPABASE_BUCKET || "vendedor";
-const STATE_PATH = "state/db.json";
 export const cloudEnabled = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
 
 let sb = null;
@@ -76,27 +75,46 @@ export function removeFile(kind, name) {
   }
 }
 
-// ---------- Estado (productos, entrenamiento, conversaciones) ----------
-const STATE_FILE = path.join(DATA_DIR, "db.json");
+// ---------- Estado (productos, entrenamiento, conversaciones, sesión de WhatsApp) ----------
+// Archivos JSON guardados en DATA_DIR (local) o en "state/<nombre>" (Supabase).
+const blobFile = (name) => path.join(DATA_DIR, path.basename(name));
 
-export async function loadState() {
+export async function loadBlob(name) {
   if (cloudEnabled) {
-    const buf = await download(STATE_PATH);
-    return buf ? JSON.parse(buf.toString("utf8")) : null;
+    const buf = await download(`state/${path.basename(name)}`);
+    return buf ? buf.toString("utf8") : null;
   }
   try {
-    return JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+    return fs.readFileSync(blobFile(name), "utf8");
   } catch {
     return null;
   }
 }
 
-export async function saveState(json) {
-  if (cloudEnabled) return upload(STATE_PATH, Buffer.from(json), "application/json");
-  const tmp = STATE_FILE + ".tmp";
-  fs.writeFileSync(tmp, json);
-  fs.renameSync(tmp, STATE_FILE);
+export async function saveBlob(name, text) {
+  if (cloudEnabled) return upload(`state/${path.basename(name)}`, Buffer.from(text), "application/json");
+  const tmp = blobFile(name) + ".tmp";
+  fs.writeFileSync(tmp, text);
+  fs.renameSync(tmp, blobFile(name));
 }
+
+export async function removeBlob(name) {
+  fs.rmSync(blobFile(name), { force: true });
+  if (!cloudEnabled) return;
+  const { error } = await cloud().storage.from(BUCKET).remove([`state/${path.basename(name)}`]);
+  if (error) throw new Error(`Supabase (borrar ${name}): ${error.message}`);
+}
+
+export async function loadState() {
+  const text = await loadBlob("db.json");
+  try {
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+export const saveState = (json) => saveBlob("db.json", json);
 
 // Una consulta mínima para que Supabase vea actividad y no pause el proyecto gratis.
 export async function touchCloud() {

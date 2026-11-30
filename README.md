@@ -39,7 +39,60 @@ Se reconocen automáticamente columnas como: `Nombre/Producto`, `Modelo`, `SKU/C
 
 Al importar, si un producto ya existe (mismo SKU, o mismo nombre y modelo) se actualiza y conserva sus fotos.
 
-## Conectar WhatsApp, Instagram y Facebook
+## Conectar WhatsApp con código QR (gratis, sin Meta)
+
+Si no quieres esperar la aprobación de Meta, puedes conectar un WhatsApp normal o Business escaneando un QR, como en WhatsApp Web. Usa [Baileys](https://github.com/WhiskeySockets/Baileys), una librería gratis y de código abierto.
+
+1. En el panel ve a **Conexiones → Conectar WhatsApp con QR**.
+2. En el celular: WhatsApp → **⋮ / Configuración → Dispositivos vinculados → Vincular un dispositivo** y escanea el código.
+3. Listo. Los mensajes nuevos aparecen en **Conversaciones** (con una vista parecida a WhatsApp Web) y la IA responde sola.
+
+- La sesión se guarda en Supabase (`state/wa-auth.json`), así que después de un reinicio se reconecta sin volver a escanear.
+- Los chats que ya tenías al vincular se importan con la **IA pausada**, para que no le conteste a tus contactos personales. La activas chat por chat.
+- Si respondes tú desde el celular, la IA se pausa en ese chat (se puede desactivar).
+- Grupos, estados y canales se ignoran.
+
+> ⚠️ **No es la forma oficial.** WhatsApp puede bloquear el número si detecta spam. Usa un número secundario, no el principal de tu negocio. Para protegerlo, el bot escribe con pausas y "escribiendo...", y hay un límite de **20 mensajes al día a personas que nunca te escribieron** (`WA_MAX_NUEVOS_DIA`).
+
+## Tu asistente personal (como OpenClaw)
+
+Además del vendedor que atiende clientes, hay un asistente para **ti**. Le hablas en lenguaje normal y él usa tus chats:
+
+- *"¿Quién me escribió hoy y qué quiere?"*
+- *"Resume el chat de María"*
+- *"Escríbele a 0412-555-1234 que ya llegó su pedido"*
+- *"Mándale a Carlos la foto de la silla Stanford"*
+- *"Pausa la IA en el chat de Pedro"*
+
+Puedes hablarle desde la pestaña **Asistente** del panel o desde tu celular: en WhatsApp abre el **chat contigo mismo** (tu propio número, "Mensajes para ti") y escríbele ahí. Responde con 🤖.
+
+## Que Claude vea y mande tus mensajes (MCP)
+
+`mcp/whatsapp-mcp.js` es un servidor [MCP](https://modelcontextprotocol.io) que le da a Claude (Claude Desktop o Claude Code) las mismas herramientas del asistente: `ver_chats`, `leer_chat`, `enviar_mensaje`, `enviar_foto_producto`, `buscar_productos`, `pausar_ia`, `marcar_atendido` y `estado_conexiones`. Habla con tu servidor usando tu `ADMIN_PASSWORD`.
+
+**Claude Code** (desde la carpeta del proyecto):
+
+```bash
+claude mcp add whatsapp --env VENDEDOR_URL=https://tu-servidor.onrender.com --env VENDEDOR_PASSWORD=tu-clave -- node mcp/whatsapp-mcp.js
+```
+
+**Claude Desktop** (Configuración → Desarrollador → Editar configuración, archivo `claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "whatsapp": {
+      "command": "node",
+      "args": ["C:/ruta/a/Maurg/mcp/whatsapp-mcp.js"],
+      "env": { "VENDEDOR_URL": "https://tu-servidor.onrender.com", "VENDEDOR_PASSWORD": "tu-clave" }
+    }
+  }
+}
+```
+
+Las mismas herramientas están en la API del panel: `GET /api/tools` y `POST /api/tools/<nombre>` (usuario `admin` y tu `ADMIN_PASSWORD`).
+
+## Conectar WhatsApp (API oficial de Meta), Instagram y Facebook
 
 Las tres redes se conectan con una sola app de Meta y un solo webhook.
 
@@ -69,6 +122,9 @@ Las tres redes se conectan con una sola app de Meta y un solo webhook.
 | `AI_EFFORT` | `low` (por defecto, rápido y económico), `medium` o `high` si quieres respuestas más pensadas |
 | `INVENTORY_SOURCE_AUTH` | Cabecera `Authorization` si tu sistema de inventario la pide |
 | `DATA_DIR` | Carpeta donde se guardan los datos (por defecto `./data`) |
+| `WA_MAX_NUEVOS_DIA` | Máximo de mensajes al día a personas que nunca te escribieron (por defecto `20`). Protege tu número de bloqueos |
+| `WA_DEFAULT_COUNTRY` | Código de país para números escritos sin él, como `0412...` (por defecto `58`, Venezuela) |
+| `TZ_NEGOCIO` | Zona horaria con la que el asistente lee las fechas (por defecto `America/Caracas`) |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Guarda datos y fotos en Supabase Storage en vez del disco (necesario en Render gratis, que borra el disco al reiniciar) |
 
 La IA usa *fallbacks* automáticos: si el modelo principal se niega a responder un mensaje, la API reintenta con otro modelo recomendado.
@@ -76,6 +132,7 @@ La IA usa *fallbacks* automáticos: si el modelo principal se niega a responder 
 ## Cómo funciona
 
 ```
+Cliente (WhatsApp QR) ──► Baileys ─────┐
 Cliente (WhatsApp / IG / FB) ──► /webhook/meta ──► IA (Claude)
                                                    │  herramientas:
                                                    │  • buscar_productos   (precio, stock, modelos)
@@ -89,7 +146,10 @@ Cliente (WhatsApp / IG / FB) ──► /webhook/meta ──► IA (Claude)
 - `src/server.js` — servidor, panel y API
 - `src/agent.js` — el vendedor IA (instrucciones y herramientas)
 - `src/importers.js` — lectura de Excel/CSV/JSON/PDF y sincronización por URL
-- `src/channels/meta.js` — WhatsApp, Messenger e Instagram
+- `src/channels/meta.js` — WhatsApp (API oficial), Messenger e Instagram
+- `src/channels/waqr.js` — WhatsApp con código QR (Baileys)
+- `src/assistant.js` — tu asistente personal; `src/owner-tools.js` — sus herramientas (ver chats, enviar mensajes...)
+- `mcp/whatsapp-mcp.js` — servidor MCP para Claude Desktop / Claude Code
 - `src/store.js` — productos, entrenamiento y conversaciones (en memoria, guardados como JSON)
 - `src/files.js` — dónde se guarda todo: disco local o Supabase Storage
 - `render.yaml` — despliegue en Render con un clic (Blueprint)
