@@ -75,3 +75,9 @@ test("lee una página HTML, sus datos en JSON y no repite la IA si no cambió", 
   assert.equal(again.unchanged, true);
   assert.equal(aiRequests.length, 1);
 });
+
+test("el panel no bloquea la escritura en los campos de texto", () => {
+  // Un manejador "onkeydown" que devuelve false cancela la tecla: no se podría escribir.
+  const html = fs.readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /onkeydown\s*=\s*\([^)]*\)\s*=>\s*[^{\s]/);
+});
